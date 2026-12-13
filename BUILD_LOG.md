@@ -1,0 +1,37 @@
+# Build log
+
+Timebox: one evening, Sunday 13 December 2026.
+Steps in the order below.
+Started from an empty folder. Python standard library only.
+Built under the name Recall and renamed to Retrobrief in step 15; the steps below use the new names.
+
+| # | Step |
+|---|---|
+| 1 | Checked tools: Python 3.14, Claude Code 2.1 with `claude -p --no-session-persistence --tools ""`. Inspected the transcript record types. |
+| 2 | Tests first, then the transcript parser and secret redaction. 14 tests. |
+| 3 | Tests first, then the session digest (token budget, keep start and end) and retro generation. 22 tests. |
+| 4 | BM25 search, Claude and GLM providers, and the `list` / `retro` / `search` / `show` commands. 33 tests. |
+| 5 | First run on real sessions. Found that titles came from injected system text and the project column was unclear. Fixed both, test first. |
+| 6 | First real retro: a 144-step session became a useful retro in 13 seconds. |
+| 7 | The model now writes a clean title. Search snippets skip headings. 35 tests. |
+| 8 | Made four retros from real sessions; searches ranked the right one first. Scanned the retros for emails and keys: none. |
+| 9 | README, then an independent code review: 2 HIGH, 5 MEDIUM, 4 LOW findings, no CRITICAL. |
+| 10 | Fixed all HIGH and MEDIUM findings and the cheap LOW ones, a failing test first for each: the session title and home folder were sent unredacted; JSON-style keys, URL passwords, Basic auth, Stripe/npm/Hugging Face tokens and JWTs got past redaction; file names came from transcript content; broken records, stray Markdown files and `../` ids could crash or mislead. 51 tests. |
+| 11 | Remade the four real retros; searches still rank the right one first, and no home paths or emails appear in any retro. |
+| 12 | Added `retrobrief hook`, a project-only Claude Code `UserPromptSubmit` hook that adds matching retro tips to Claude's context, with a loop guard for Retrobrief's own `claude -p` calls. Pipe-tested with real retros, then confirmed in a fresh headless session that Claude received the note. 60 tests. |
+| 13 | Fixed hook false positives: filler words ("the", "for", "please") made unrelated retros score up to 6.50. Added a stop-word list to search and raised the hook threshold from 3.0 to 5.0, tuned on 9 real prompts (relevant ≥ 8.06, irrelevant ≤ 3.95). 63 tests. |
+| 14 | Fixed a second hook false positive, found live: a 26-word chatty prompt scored 6.15 against an unrelated retro by adding up many weak word matches. The hook now also needs 0.45 points per distinct prompt word, tuned on 14 real prompts (relevant ≥ 0.57 per word, irrelevant ≤ 0.34). 65 tests. |
+| 15 | Renamed Recall to Retrobrief: playbooks became retros, `make` became `retro`, and a new `brief` command prints the briefing the hook would give Claude for a task. 67 tests. |
+| 16 | Fixed a third hook false positive, found live: a message scored 5.08 on "claude", "code" and a stray "s". Search now treats "claude" and "code" as filler words and ignores single letters; the message scores 1.25 and all 16 real prompts behave correctly. 69 tests. |
+| 17 | Release prep: a `pyproject.toml` with a `retrobrief` command (install with pipx), a user-level hook in the README, each retro briefed at most once per session (state per session, pruned after 30 days), and a GitHub Actions workflow for Python 3.10 to 3.14 on Linux and macOS. 76 tests. |
+| 18 | `retro --new` writes retros for the newest finished sessions without one (default 5, at least 20 steps, skipping sessions changed in the last 10 minutes), lists them and asks before any model call; one failed session doesn't stop the rest. Briefings now show each session's date. Previewed on 210 real sessions in 0.4 s with no model calls. 86 tests. |
+
+## Decisions
+
+- **Standard library only.** No install step, nothing to break during a demo.
+- **Claude Code as the default model.** The session data already lives with that provider,
+  and the user is already signed in. GLM is optional (`--provider glm`).
+- **Redact before sending.** Keys, tokens, passwords and emails are removed from the digest,
+  not only from the output.
+- **Keep the start and end of long sessions.** The goal is stated at the start and the
+  outcome at the end; the middle is the most expendable part.

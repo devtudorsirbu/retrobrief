@@ -1,0 +1,128 @@
+"""Ask a model to turn a session digest into a retro, and store retros as Markdown."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from retrobrief.digest import build_digest
+from retrobrief.redact import redact
+from retrobrief.transcript import Session
+
+Model = Callable[[str], str]
+
+PROMPT = """You write a short retrospective ("retro") of a coding-agent session that helps the next agent \
+doing a similar task. Below is a log of the session: USER is the person, AGENT is the \
+assistant, TOOL is a tool call, RESULT is its output.
+
+Write Markdown with exactly these sections, and nothing before the first one:
+
+## Goal
+One or two sentences: what the person wanted.
+
+## Outcome
+Worked, partly worked, or did not work, and why, in one or two sentences.
+
+## Steps that worked
+A numbered list of the steps that moved the task forward. Name exact commands, files and \
+settings when they matter.
+
+## Dead ends
+A bulleted list of what failed or wasted time, and what to do instead. Write "- None." if there were none.
+
+## Reusable tips
+Up to five bullets a future agent can apply to a similar task.
+
+End with two lines:
+Title: a clear task title of at most 60 characters, like "Add Stripe webhooks to a Next.js app"
+Tags: 3 to 6 lowercase comma-separated topic tags
+
+Be specific and brief. Never include secrets, personal data or email addresses.
+
+Session title: {title}
+Project folder: {project}
+
+Session log:
+{digest}
+"""
+
+# Also accepts Markdown styling such as "**Tags:** a, b".
+TAGS_LINE = re.compile(r"^\s*[*_]*tags[*_]*\s*:[*_]*\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+TITLE_LINE = re.compile(r"^\s*[*_]*title[*_]*\s*:[*_]*\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+FRONT_MATTER_KEYS = ("session_id", "title", "project", "started", "tags")
+
+
+@dataclass(frozen=True)
+class Retro:
+    session_id: str
+    title: str
+    project: str
+    started: str
+    tags: tuple[str, ...]
+    body: str
+
+
+def _take_line(pattern: re.Pattern[str], text: str) -> tuple[str, str]:
+    """Remove the last line matching pattern; return (rest of text, the line's value)."""
+    matches = list(pattern.finditer(text))
+    if not matches:
+        return text, ""
+    match = matches[-1]
+    return text[: match.start()] + text[match.end():], match.group(1).strip().strip('*_"').strip()
+
+
+def _display_path(path: str) -> str:
+    home = str(Path.home())
+    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+
+
+def make_retro(session: Session, model: Model) -> Retro:
+    if not any(e.kind == "prompt" for e in session.events):
+        raise ValueError(f"Session {session.id} has no user prompts to learn from.")
+    title = redact(session.title)
+    project = redact(_display_path(session.cwd))
+    prompt = PROMPT.format(title=title, project=project or "unknown", digest=build_digest(session))
+    reply = model(prompt)
+    if not reply or not reply.strip():
+        raise ValueError("The model returned an empty reply.")
+    rest, tag_text = _take_line(TAGS_LINE, reply)
+    rest, model_title = _take_line(TITLE_LINE, rest)
+    tags = tuple(t.strip().lower() for t in tag_text.split(",") if t.strip())
+    return Retro(session.id, redact(model_title) or title, project, session.started, tags, rest.strip())
+
+
+def write_retro(retro: Retro, folder: Path) -> Path:
+    if not SAFE_ID.match(retro.session_id):
+        raise ValueError(f"Refusing to save a retro with an unsafe id: {retro.session_id!r}")
+    folder.mkdir(parents=True, exist_ok=True)
+    values = {
+        "session_id": retro.session_id,
+        "title": retro.title.replace("\n", " "),
+        "project": retro.project,
+        "started": retro.started,
+        "tags": ", ".join(retro.tags),
+    }
+    front = "\n".join(f"{key}: {values[key]}" for key in FRONT_MATTER_KEYS)
+    path = folder / f"{retro.session_id}.md"
+    path.write_text(f"---\n{front}\n---\n\n{retro.body}\n", encoding="utf-8")
+    return path
+
+
+def read_retro(path: Path) -> Retro:
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("---\n") or "\n---\n" not in text[4:]:
+        raise ValueError(f"{path} is not a Retrobrief retro (missing front matter).")
+    front, body = text[4:].split("\n---\n", 1)
+    values = dict(line.split(": ", 1) if ": " in line else (line.rstrip(":"), "") for line in front.splitlines())
+    tags = tuple(t.strip() for t in values.get("tags", "").split(",") if t.strip())
+    return Retro(
+        values.get("session_id", path.stem),
+        values.get("title", ""),
+        values.get("project", ""),
+        values.get("started", ""),
+        tags,
+        body.strip(),
+    )

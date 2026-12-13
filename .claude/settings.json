@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && RETROBRIEF_HOME=\"$CLAUDE_PROJECT_DIR/.retrobrief/retros\" python3 -m retrobrief hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

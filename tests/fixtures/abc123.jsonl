@@ -1,0 +1,12 @@
+{"type":"custom-title","customTitle":"Fix login test","sessionId":"abc123"}
+{"type":"user","message":{"role":"user","content":"The login test fails after the merge. Fix it."},"cwd":"/work/app","sessionId":"abc123","timestamp":"2026-12-01T10:00:00.000Z","isSidechain":false}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret internal reasoning"}]},"sessionId":"abc123","timestamp":"2026-12-01T10:00:01.000Z","isSidechain":false}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I'll run the test first."}]},"sessionId":"abc123","timestamp":"2026-12-01T10:00:02.000Z","isSidechain":false}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test -- login","description":"Run login test"}}]},"sessionId":"abc123","timestamp":"2026-12-01T10:00:03.000Z","isSidechain":false}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"FAIL login.test.js\nExpected 200, got 401. token=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"}]},"sessionId":"abc123","timestamp":"2026-12-01T10:00:04.000Z","isSidechain":false}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>meta stuff</system-reminder>"}]},"isMeta":true,"sessionId":"abc123","timestamp":"2026-12-01T10:00:05.000Z","isSidechain":false}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Edit","input":{"file_path":"/work/app/src/auth.js","old_string":"a","new_string":"b"}}]},"sessionId":"abc123","timestamp":"2026-12-01T10:00:06.000Z","isSidechain":false}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"File updated"}]}]},"sessionId":"abc123","timestamp":"2026-12-01T10:00:07.000Z","isSidechain":false}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Sidechain chatter"}]},"sessionId":"abc123","timestamp":"2026-12-01T10:00:08.000Z","isSidechain":true}
+not valid json
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fixed: the token header name changed in the merge."}]},"sessionId":"abc123","timestamp":"2026-12-01T10:00:09.000Z","isSidechain":false}
