@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -12,10 +13,21 @@ TITLE_MAX_CHARS = 80
 # Which input field best describes each tool call, in order of preference.
 TOOL_SUMMARY_FIELDS = ("command", "file_path", "path", "pattern", "url", "query", "description", "prompt")
 
+# Blocks Claude Code adds to the user's turn (reminders, background-task notices, browser and
+# IDE context). They are not the person's words. Commands the person ran (<bash-input>,
+# <command-name>) are kept. Found by counting the tags that open user turns in 212 real sessions.
+INJECTED_TAGS = (
+    "system-reminder", "task-notification", "side-sessions-event", "local-command-stdout", "local-command-stderr",
+    "browser_instruction", "wake", "ide_opened_file", "project_claude_message", "relay", "ci-monitor-event",
+    "preview-annotation-context", r"artifact-[\w-]+",
+)
+# (?![\w-]) ends the tag name without backtracking into it, which \b would do on "artifact-…".
+INJECTED_BLOCK = re.compile(rf"\s*<({'|'.join(INJECTED_TAGS)})(?![\w-])[^>]*>.*?</\1>", re.DOTALL)
+
 
 @dataclass(frozen=True)
 class Event:
-    kind: str  # "prompt", "say", "tool" or "result"
+    kind: str  # "prompt", "say", "tool", "result", or "summary" (Claude Code's summary after compacting)
     text: str
     is_error: bool = False
 
@@ -57,20 +69,32 @@ def _summarize_tool(name: str, tool_input: Any) -> str:
     return name
 
 
+def _persons_text(text: str) -> str:
+    """The text with the injected blocks at its start removed."""
+    start = 0
+    while match := INJECTED_BLOCK.match(text, start):
+        start = match.end()
+    return text[start:].strip()
+
+
 def _events_from_user(record: dict) -> list[Event]:
     if record.get("isMeta"):
         return []
     content = _content(record)
+    if record.get("isCompactSummary"):
+        summary = _block_text(content).strip()
+        return [Event("summary", summary)] if summary else []
     if isinstance(content, str):
-        return [Event("prompt", content.strip())] if content.strip() else []
+        text = _persons_text(content)
+        return [Event("prompt", text)] if text else []
     events = []
     for block in content if isinstance(content, list) else []:
         if not isinstance(block, dict):
             continue
         if block.get("type") == "tool_result":
             events.append(Event("result", _block_text(block.get("content")).strip(), bool(block.get("is_error"))))
-        elif block.get("type") == "text" and _text(block.get("text")):
-            events.append(Event("prompt", _text(block.get("text"))))
+        elif block.get("type") == "text" and (text := _persons_text(_text(block.get("text")))):
+            events.append(Event("prompt", text))
     return events
 
 

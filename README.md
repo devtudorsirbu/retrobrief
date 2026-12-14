@@ -134,11 +134,12 @@ prompt can still bring in a different retro. The hook keeps a small file per ses
 `~/.retrobrief/briefed` and deletes files older than 30 days. After Claude Code compacts a
 long conversation, a lesson briefed earlier is not repeated.
 
-- At most 2 retros and 1,500 characters per briefing, and only matches scoring 5.0 or more,
-  and at least 0.45 per distinct prompt word (so long, chatty prompts need a proportionally
-  stronger match). Filler words such as "the" and "please" are ignored, and so are single
-  letters and the words "claude" and "code", which nearly every retro of a Claude Code
-  session contains.
+- At most 2 retros and 1,500 characters per briefing, and only retros that reach 25% of the
+  best score possible for the prompt. Raw scores grow as you add retros; this share drifts far
+  less, so one cut-off works for a small library and a large one. A long, chatty prompt has
+  many words that no retro covers, so it needs a stronger match. Filler words such as "the" and
+  "please" are ignored, and so are single letters and the words "claude" and "code", which
+  nearly every retro of a Claude Code session contains.
 - Prompts under 3 words and slash commands are skipped.
 - It never blocks a prompt. Errors go to stderr and the prompt continues.
 - Retrobrief's own `claude -p` calls set `RETROBRIEF_CHILD=1`, so the hook skips them.
@@ -189,8 +190,10 @@ adapters for their session files and hooks are possible. Contributions are welco
 ## How it works
 
 1. **Parse** (`retrobrief/transcript.py`): read the session's `.jsonl` file. Keep your prompts,
-   the agent's replies, tool calls and their results. Drop hidden reasoning, injected system
-   text and sub-agent chatter.
+   the agent's replies, tool calls and their results. Drop hidden reasoning, sub-agent chatter
+   and the text Claude Code adds to your turn (reminders, background-task notices, browser and
+   IDE context). Mark Claude Code's summaries after compacting, so the model doesn't read them
+   as your words.
 2. **Redact** (`retrobrief/redact.py`): remove API keys, tokens, passwords, private keys and email
    addresses before anything leaves your machine.
 3. **Condense** (`retrobrief/digest.py`): shorten long outputs. If the session is still too long,
@@ -198,7 +201,8 @@ adapters for their session files and hooks are possible. Contributions are welco
 4. **Write** (`retrobrief/retro.py`): ask the model for a retro in a fixed format, and save it
    as Markdown with a small header (session id, title, project, date, tags).
 5. **Search** (`retrobrief/search.py`): rank retros with BM25, with title and tag matches
-   weighted above the body.
+   weighted above the body. Forms of one word ("fail", "fails", "failed", "failing") count
+   as the same word.
 
 With the default provider, Retrobrief runs `claude -p` with no tools and no session saving, so
 writing a retro never edits files or adds new sessions to your history.

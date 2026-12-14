@@ -22,8 +22,14 @@ STOP_WORDS = frozenset(
     should so some such tell than thank thanks that the their theirs them then there these they this those through
     to too under until up use using very want was we were what when where which while who whom why will with
     would yes you your yours yourself""".split()
-) | {"claude", "code"}  # in a library of Claude Code sessions, almost every retro mentions both
+) | {"claude", "code"} | {  # in a library of Claude Code sessions, almost every retro mentions both
+    # Other forms of filler verbs. Listed here because the check runs before stemming:
+    # after it, real words like "theme" and "notes" would look like "them" and "not".
+    "uses", "used", "wants", "wanted", "needs", "needed", "gets", "getting", "got", "makes", "making", "made",
+    "likes", "liked", "tells", "told",
+}
 MIN_WORD_LENGTH = 2  # single letters, like the "s" in "let's", carry no topic
+MIN_STEM_LENGTH = 3  # never cut a word shorter than this, so "bus" and "red" stay whole
 TITLE_AND_TAG_WEIGHT = 3
 K1, B = 1.5, 0.75
 
@@ -31,11 +37,37 @@ K1, B = 1.5, 0.75
 @dataclass(frozen=True)
 class Result:
     retro: Retro
-    score: float
+    score: float  # BM25: ranks retros for one query, but grows with the size of the library
+    strength: float  # score as a share of the best score any retro could get for the query, 0 to 1
+
+
+def _undouble(word: str) -> str:
+    """'runn' -> 'run', 'stopp' -> 'stop'; keeps 'add', 'fall', 'pass' and 'buzz'."""
+    doubled = len(word) > MIN_STEM_LENGTH and word[-1] == word[-2] and word[-1] not in "lsz"
+    return word[:-1] if doubled else word
+
+
+def stem(word: str) -> str:
+    """Cut plain English endings, so "fails", "failed" and "failing" all match "fail".
+
+    A few rules, not a full stemmer: it only has to turn forms of one word into the same
+    string, in retros and prompts alike. The result need not be a real word ("merg", "cach").
+    """
+    if len(word) > 4 and word.endswith(("ies", "ied")):
+        return word[:-3] + "y"
+    if word.endswith("s") and not word.endswith(("ss", "is")) and len(word) - 1 >= MIN_STEM_LENGTH:
+        word = word[:-1]
+    if word.endswith("ing") and len(word) - 3 >= MIN_STEM_LENGTH:
+        word = _undouble(word[:-3])
+    elif word.endswith("ed") and not word.endswith("eed") and len(word) - 2 >= MIN_STEM_LENGTH:
+        word = _undouble(word[:-2])
+    if word.endswith("e") and len(word) > MIN_STEM_LENGTH:
+        word = word[:-1]
+    return word
 
 
 def _words(text: str) -> list[str]:
-    return [w for w in WORD.findall(text.lower()) if len(w) >= MIN_WORD_LENGTH and w not in STOP_WORDS]
+    return [stem(w) for w in WORD.findall(text.lower()) if len(w) >= MIN_WORD_LENGTH and w not in STOP_WORDS]
 
 
 def query_terms(query: str) -> set[str]:
@@ -69,16 +101,26 @@ def search(query: str, folder: Path, limit: int = 5) -> list[Result]:
     docs = [_document(p) for p in retros]
     lengths = [sum(d.values()) for d in docs]
     average = sum(lengths) / len(lengths)
+    idf = {}
+    for term in terms:
+        containing = sum(1 for d in docs if term in d)
+        if containing:
+            idf[term] = math.log(1 + (len(docs) - containing + 0.5) / (containing + 0.5))
+    if not idf:
+        return []
+    # BM25 gives one term at most idf * (K1 + 1), so this is the best score any retro could
+    # get. A prompt word no retro contains still counts against every match, but at the
+    # library's average word weight: its own idf would be the largest possible, and grow with
+    # the library, so matches would fade as retros were added.
+    average_idf = sum(idf.values()) / len(idf)
+    best_possible = (sum(idf.values()) + average_idf * (len(terms) - len(idf))) * (K1 + 1)
     results = []
     for retro, doc, length in zip(retros, docs, lengths):
         score = 0.0
         for term in terms:
             frequency = doc.get(term, 0)
-            if not frequency:
-                continue
-            containing = sum(1 for d in docs if term in d)
-            idf = math.log(1 + (len(docs) - containing + 0.5) / (containing + 0.5))
-            score += idf * frequency * (K1 + 1) / (frequency + K1 * (1 - B + B * length / average))
+            if frequency:  # a word in this retro is in the library, so it has an idf
+                score += idf[term] * frequency * (K1 + 1) / (frequency + K1 * (1 - B + B * length / average))
         if score > 0:
-            results.append(Result(retro, score))
+            results.append(Result(retro, score, score / best_possible))
     return sorted(results, key=lambda r: r.score, reverse=True)[:limit]

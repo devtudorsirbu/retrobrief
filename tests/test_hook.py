@@ -110,7 +110,7 @@ class HookTest(unittest.TestCase):
 
     def test_ignores_long_chatty_prompts_with_a_few_stray_overlaps(self):
         # A long message about something else picks up stray topic words ("side", "old", "main",
-        # "match", "settings") and used to add up past MIN_SCORE.
+        # "match", "settings") and used to add up past the old fixed score floor.
         prompt = ("So did you finish the weekend project and how do I check it is working? Leave the side "
                   "ideas from that invitation for another time, the old main plan stands; let me know if the "
                   "first task is done, whether the results match, if I need to change any settings, "
@@ -122,6 +122,64 @@ class HookTest(unittest.TestCase):
                   "to match the newer settings pages with the shared component and ship it once it's done?")
         out = json.loads(run_hook(_payload(prompt), self.folder, {}))
         self.assertIn("Restyle a side menu", out["hookSpecificOutput"]["additionalContext"])
+
+
+def write_many_unrelated_retros(folder: Path, count: int) -> None:
+    """A large library, made of retros that share no topic words with the tests' prompts."""
+    for n in range(count):
+        topic = f"topic{n}"
+        body = f"## Goal\nWork on {topic}.\n\n## Outcome\nWorked: {topic} done.\n\n## Reusable tips\n- Check {topic} first."
+        write_retro(Retro(f"z{n:04d}", f"Work on {topic}", "~/p", "", (topic,), body), folder)
+
+
+class LargeLibraryTest(unittest.TestCase):
+    """The limits must mean the same thing for a library of 5 retros and one of 500."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        write_retro(Retro("a1", "Restyle a side menu to match the settings pages", "~/p", "", ("ui", "nextjs"), BODY),
+                    self.folder)
+        stray = "## Goal\nMove the docs site.\n\n## Outcome\nWorked. The old invoice page link was fixed too."
+        write_retro(Retro("i9", "Move the docs site to a new host", "~/p", "", ("docs",), stray), self.folder)
+        write_many_unrelated_retros(self.folder, 500)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_one_shared_rare_word_is_not_enough(self):
+        # "invoice" appears in one retro of 502, so it is rare and weighs a lot. The prompt shares
+        # nothing else with that retro.
+        self.assertEqual(run_hook(_payload("rename the invoice button on the billing screen"), self.folder, {}), "")
+
+    def test_briefs_the_real_match_without_a_stray_one(self):
+        # The docs retro shares only "old" and "page" with this prompt. In a large library those
+        # rare-looking words used to score 9.08 and clear the old fixed floor of 5.0.
+        context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Restyle a side menu", context)
+        self.assertNotIn("docs site", context)
+
+
+class SharedWordsLibraryTest(unittest.TestCase):
+    """In one project's library, many retros use the same words. A match must not fade as it grows."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        write_retro(Retro("a1", "Restyle a side menu to match the settings pages", "~/p", "", ("ui", "nextjs"), BODY),
+                    self.folder)
+        shared = ("page", "settings", "style", "old", "menu", "side", "test", "fix", "button", "form", "list", "layout")
+        for n in range(300):
+            words = " ".join(shared[(n + k) % len(shared)] for k in range(4))
+            body = f"## Goal\nWork on topic{n}: {words}.\n\n## Outcome\nDone."
+            write_retro(Retro(f"z{n:04d}", f"Work on topic{n}", "~/p", "", (f"topic{n}",), body), self.folder)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_still_briefs_the_real_match(self):
+        context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Restyle a side menu", context)
 
 
 MENU_PROMPT = "the side menu on the progress page still uses the old settings style"

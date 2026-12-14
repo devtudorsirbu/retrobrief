@@ -15,7 +15,8 @@ Model = Callable[[str], str]
 
 PROMPT = """You write a short retrospective ("retro") of a coding-agent session that helps the next agent \
 doing a similar task. Below is a log of the session: USER is the person, AGENT is the \
-assistant, TOOL is a tool call, RESULT is its output.
+assistant, TOOL is a tool call, RESULT is its output, and SUMMARY is a recap of the earlier \
+conversation that the tool wrote when it ran out of room.
 
 Write Markdown with exactly these sections, and nothing before the first one:
 

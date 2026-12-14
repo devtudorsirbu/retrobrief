@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 
@@ -84,6 +85,52 @@ class BrokenTranscriptTest(unittest.TestCase):
     def test_uses_the_file_name_as_the_session_id(self):
         session = self._load("realid.jsonl", b'{"type":"user","message":{"content":"hi"},"sessionId":"../../evil"}\n')
         self.assertEqual(session.id, "realid")
+
+
+def _user_line(content, **extra) -> str:
+    return json.dumps({"type": "user", "message": {"role": "user", "content": content}, **extra})
+
+
+class InjectedTextTest(unittest.TestCase):
+    """Claude Code adds its own text to the user's turn. The model must not read it as the person's words."""
+
+    def _load(self, *lines: str):
+        path = Path(__file__).parent / "fixtures" / f"{self.id().rsplit('.', 1)[-1]}.jsonl"
+        path.write_text("\n".join(lines))
+        self.addCleanup(path.unlink)
+        return load_session(path)
+
+    def test_drops_prompts_that_are_only_injected_text(self):
+        session = self._load(
+            _user_line("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"),
+            _user_line("<system-reminder>\nThe session is idle.\n</system-reminder>"),
+            _user_line("<side-sessions-event>\nNotes from linked sessions.\n</side-sessions-event>"),
+            _user_line([{"type": "text", "text": "<local-command-stdout>Set model to opus</local-command-stdout>"}]),
+            _user_line("Fix the flaky upload test"),
+        )
+        self.assertEqual([(e.kind, e.text) for e in session.events], [("prompt", "Fix the flaky upload test")])
+
+    def test_keeps_the_persons_text_after_injected_text(self):
+        session = self._load(_user_line("<system-reminder>\nBackground notes.\n</system-reminder>\nRename the export button"))
+        self.assertEqual([e.text for e in session.events], ["Rename the export button"])
+        self.assertEqual(session.title, "Rename the export button")
+
+    def test_keeps_commands_the_person_ran(self):
+        session = self._load(
+            _user_line("<bash-input>npm test</bash-input>"),
+            _user_line("<command-message>review</command-message>\n<command-name>/review</command-name>"),
+        )
+        self.assertEqual(len(session.events), 2)
+        self.assertTrue(all(e.kind == "prompt" for e in session.events))
+
+    def test_marks_a_compaction_summary_as_a_summary(self):
+        session = self._load(
+            _user_line("This session is being continued from a previous conversation. Summary: fixed the API.",
+                       isCompactSummary=True),
+            _user_line("Now add the docs page"),
+        )
+        self.assertEqual([e.kind for e in session.events], ["summary", "prompt"])
+        self.assertEqual(session.title, "Now add the docs page")
 
 
 if __name__ == "__main__":

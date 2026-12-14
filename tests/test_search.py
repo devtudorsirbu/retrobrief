@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from retrobrief.retro import Retro, write_retro
-from retrobrief.search import search
+from retrobrief.search import search, stem
 
 
 def _retro(session_id: str, title: str, tags: tuple[str, ...], body: str) -> Retro:
@@ -50,6 +50,16 @@ class SearchTest(unittest.TestCase):
     def test_filler_words_alone_match_nothing(self):
         self.assertEqual(search("what is the and for from to of you please", self.folder), [])
 
+    def test_other_forms_of_filler_words_match_nothing(self):
+        write_retro(_retro("h8", "Use the wanted needs", ("misc",), "It uses what it wanted and needs."), self.folder)
+        self.assertEqual(search("uses wanted needs", self.folder), [])
+
+    def test_words_that_stem_like_filler_words_still_count(self):
+        # "theme" and "notes" stem to "them" and "not", which are filler words.
+        write_retro(_retro("j1", "Add a dark theme", ("ui",), "Wrote the release notes too."), self.folder)
+        self.assertEqual([r.retro.session_id for r in search("theme", self.folder)], ["j1"])
+        self.assertEqual([r.retro.session_id for r in search("notes", self.folder)], ["j1"])
+
     def test_filler_words_do_not_add_to_a_real_match(self):
         plain = search("stripe", self.folder)[0].score
         padded = search("please tell me about the stripe and the", self.folder)[0].score
@@ -66,6 +76,40 @@ class SearchTest(unittest.TestCase):
                     self.folder)
         self.assertEqual(search("claude code", self.folder), [])
         self.assertEqual(search("install a claude code skill", self.folder)[0].retro.session_id, "f6")
+
+    def test_matches_other_forms_of_a_word(self):
+        write_retro(_retro("g7", "Fixed failing login tests after merging", ("ci",), "The tests failed after merging."),
+                    self.folder)
+        self.assertEqual(search("the export test fails after a merge", self.folder)[0].retro.session_id, "g7")
+
+
+class StemTest(unittest.TestCase):
+    def test_joins_common_word_forms(self):
+        groups = [
+            ("test", "tests", "testing", "tested"),
+            ("fail", "fails", "failed", "failing"),
+            ("merge", "merges", "merged", "merging"),
+            ("fix", "fixes", "fixed", "fixing"),
+            ("query", "queries"),
+            ("run", "running"),
+            ("stop", "stopped"),
+            ("cache", "cached", "caching"),
+            ("issue", "issues"),
+            ("speed", "speeds"),
+            ("menu", "menus"),
+            ("process", "processes"),
+            ("add", "adds", "added", "adding"),
+            ("retry", "retries", "retried"),
+            ("copy", "copies", "copied"),
+        ]
+        for group in groups:
+            with self.subTest(group=group):
+                self.assertEqual({stem(word) for word in group}, {stem(group[0])})
+
+    def test_leaves_short_and_unrelated_words_apart(self):
+        self.assertEqual(stem("bus"), "bus")
+        self.assertEqual(stem("class"), "class")
+        self.assertNotEqual(stem("deploy"), stem("deployment"))  # only plain inflections are joined
 
 
 if __name__ == "__main__":

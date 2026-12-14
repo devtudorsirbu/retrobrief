@@ -107,6 +107,14 @@ line is a **record**. The records that matter:
 Some records are noise for our purpose: `isMeta` records hold injected system text,
 and `isSidechain` records come from sub-agents. Retrobrief skips both.
 
+Claude Code also adds its own text to your turn, wrapped in tags such as
+`<system-reminder>`, `<task-notification>` and `<browser_instruction>`. In 60 real sessions,
+about one "user" prompt in five was only this kind of text. `transcript.py` removes these
+blocks (the list is `INJECTED_TAGS`) and keeps whatever you typed after them. Commands you
+ran yourself, such as `<bash-input>` and `<command-name>`, stay. When Claude Code compacts
+a long session, it writes a summary into a `user` record marked `isCompactSummary`.
+Retrobrief keeps it, labelled `SUMMARY`, so the model doesn't read it as your words.
+
 ### 4.2 Redaction
 
 **Redaction** means replacing sensitive text with a placeholder before it leaves your
@@ -145,6 +153,17 @@ retro scores higher when:
 Retrobrief counts words in the title and tags three times, because a title match is
 stronger evidence than a passing mention in the body. BM25 needs no model and no
 internet, and it ranks four retros in milliseconds.
+
+Before counting, `stem()` cuts plain English endings, so "fails", "failed" and "failing"
+all become "fail", and "merges" becomes "merg". It is a few rules, not a full stemmer. The
+result doesn't have to be a real word. It only has to be the same for every form of a word,
+in retros and prompts alike.
+
+BM25 scores have no fixed scale: rare words score higher, and words get rarer as you add
+retros. So `search.py` also gives each result a **strength**: its score divided by the best
+score any retro could reach for that query. Strength runs from 0 to 1 and drifts far less
+than the score as the library grows. The hook decides on strength; ranking still uses the
+score.
 
 ### 4.6 Claude Code hooks
 
@@ -241,9 +260,10 @@ have a retro called "Restyle a side menu to match newer settings pages".
      this **loop guard**, Retrobrief's `claude -p` would trigger the hook too.
    - Does the prompt start with `/`? Slash commands are skipped.
    - Does it have fewer than 3 words? Too little to search on, so it's skipped.
-3. `search.py` ranks the retros. The side-menu retro scores about 10, well above 5.0.
-4. `hook.py` keeps at most 2 results scoring 5.0 or more, and at least 0.45 per distinct
-   prompt word (see section 10 on long prompts). From each one it takes only
+3. `search.py` ranks the retros, and gives each one a strength (section 4.5). The
+   side-menu retro comes first.
+4. `hook.py` keeps at most 2 results with a strength of 0.25 or more (see section 10 on
+   how that value was chosen). From each one it takes only
    **Outcome**, **Dead ends** and **Reusable tips**, the parts that change what Claude
    does next, and heads each one with the session's date, so Claude can tell an old
    lesson from a fresh one. It caps the total at 1,500 characters.
@@ -269,16 +289,16 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 134 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 158 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 44 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
-| `retrobrief/retro.py` | 128 | Prompt template, reply parsing, save/load Markdown with front matter |
+| `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 71 | Call the model: `claude -p` (default) or the GLM HTTP API |
-| `retrobrief/search.py` | 84 | Load retros and rank them with BM25 |
-| `retrobrief/hook.py` | 121 | The `UserPromptSubmit` hook logic, including once-per-session briefings |
+| `retrobrief/search.py` | 126 | Load retros, stem words, and rank them with BM25 |
+| `retrobrief/hook.py` | 120 | The `UserPromptSubmit` hook logic, including once-per-session briefings |
 | `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 830 | 86 tests, one file per module; run `python3 -m unittest` |
-| `.claude/settings.json` | 15 | Turns the hook on for this folder |
+| `tests/` | 980 | 99 tests, one file per module; run `python3 -m unittest` |
+| `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
 | `.github/workflows/tests.yml` | 30 | Runs the tests on Python 3.10 to 3.14 on every push |
 
@@ -358,7 +378,8 @@ now scores 2.76, and the hook adds nothing.
 
 **What could still go wrong.** A fixed score means different things at 4 and 400
 retros. As the library grows, re-run the 9 prompts and re-check the gap. A relative
-threshold (the best match must clearly beat the others) would be the next step.
+threshold (the best match must clearly beat the others) would be the next step. (This
+did go wrong; see "Scores that grow with the library" below.)
 
 ### The second false positive: long, chatty prompts
 
@@ -381,7 +402,8 @@ It was measured on 14 real prompts, including two long prompts that *are* on top
 
 0.45 sits in that gap. A long on-topic prompt scored 21.42 over 17 words (1.26 per word),
 so it still passes. The chatty prompt scored 0.24 per word, so it doesn't. The tightest
-on-topic case scored 0.57 per word, so re-check this value as your library grows.
+on-topic case scored 0.57 per word, so re-check this value as your library grows. (Both
+cut-offs were later replaced by one; see "Scores that grow with the library" below.)
 
 ### A third false positive: words every retro shares
 
@@ -399,10 +421,49 @@ The cost: a query that is only about Claude Code itself, like "claude code setti
 now leans on its other words ("settings"). And a one-letter name, like the C language,
 no longer counts as a search word.
 
+### Scores that grow with the library
+
+The fixed cut-offs above (5.0, and 0.45 per word) were tuned on a library of four retros.
+BM25 gives a word more weight the rarer it is, and with more retros most words are rarer.
+A test library of 502 retros showed the problem. The prompt "the side menu on the progress
+page still uses the old settings style" brought in the right retro (score 36.07). It also
+brought in an unrelated retro about moving a docs site, at 9.08, on the words "old" and
+"page" only. With 7 retros, the right match scored 7.19, so its score grew five times
+while nothing about the match changed.
+
+**The fix** is the strength from section 4.5: a score as a share of the best score possible
+for that prompt. Rare words raise a score and that ceiling together. Strength also does the
+job of the per-word cut-off: a chatty prompt has many words no retro covers, and they all
+count toward the ceiling.
+
+One detail matters. A prompt word that no retro contains has the largest idf possible, and
+that idf keeps growing as you add retros. If those words counted at their own idf, the
+ceiling would outgrow every real match. In a library where many retros share words, as one
+project's retros do, the right retro would fade below the cut-off. A code review caught
+this: in a test library of 501 retros that share words, the right match fell to 0.149. So
+`search.py` counts such words at the library's average idf instead.
+
+For the same prompt, the right retro now has a strength of 0.355 with 6 retros, 0.321 with
+502 that share no words, and 0.299 with 301 that share words. The stray docs retro has
+0.081. `MIN_STRENGTH` in `hook.py` is 0.25, the one cut-off left. It was tuned on the
+prompts in `tests/test_hook.py`, in those three libraries:
+
+| Prompt kind | Strength |
+|---|---|
+| Should match | 0.299 to 0.640 |
+| Should match nothing | 0.009 to 0.201 |
+
+The 0.201 belongs to test retros whose whole body is four words of the prompt's own topic,
+such as "page settings style old". One test retro is left out: it is about icons for the
+same side menu, so it is partly on topic (0.277).
+
+These are test prompts, not real ones. Re-check the cut-off on your own library:
+`retrobrief brief "<prompt>"` shows what the hook would do.
+
 ### Other limits
 
-- **Word matching only.** "sidebar" won't find "side menu". Embeddings (vector search)
-  would fix this, at the cost of a model call or a local model.
+- **Word matching only.** "failed" finds "failing", but "sidebar" won't find "side menu".
+  Embeddings (vector search) would fix this, at the cost of a model call or a local model.
 - **Small library.** The hook only knows the sessions you wrote retros for.
 - **Prompt injection.** Text inside a past session could try to steer the retro
   writer. Tools are off for that call, so the worst case is a misleading retro.
@@ -450,7 +511,7 @@ Do these in order. Each one should take 5 to 15 minutes.
 | **Retro** | A short Markdown write-up of one session: goal, outcome, steps, dead ends, tips |
 | **Briefing** | The outcome, dead ends and tips of the best-matching retros, given to Claude before it starts |
 | **Session / transcript** | One Claude Code conversation, saved as a `.jsonl` file |
-| **Event** | One kept item from a transcript: a prompt, reply, tool call or result |
+| **Event** | One kept item from a transcript: a prompt, reply, tool call, result or compaction summary |
 | **Digest** | The redacted, shortened text log that goes to the model |
 | **Redaction** | Replacing secrets and personal data with placeholders |
 | **Front matter** | The key–value header between `---` lines at the top of a retro |
@@ -460,3 +521,5 @@ Do these in order. Each one should take 5 to 15 minutes.
 | **Loop guard** | The `RETROBRIEF_CHILD` variable that stops Retrobrief's own model calls from triggering its hook |
 | **False positive** | A match that scores high but isn't relevant |
 | **Stop words** | Very common words ("the", "and") that search usually ignores |
+| **Stem** | A word with its plain English ending cut off, so "failed" and "failing" both become "fail" |
+| **Strength** | A search score as a share of the best score possible for that query, from 0 to 1 |

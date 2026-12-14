@@ -36,6 +36,10 @@ class DigestTest(unittest.TestCase):
         self.assertIn("RESULT (error):", digest)
         self.assertNotIn("abcdefghijklmnop", digest)
 
+    def test_labels_a_compaction_summary_apart_from_the_person(self):
+        session = Session("s", "t", "", "", (Event("summary", "Earlier: fixed the API."), Event("prompt", "Add docs")))
+        self.assertEqual(build_digest(session), "SUMMARY: Earlier: fixed the API.\nUSER: Add docs")
+
     def test_shortens_long_results(self):
         session = Session("s", "t", "", "", (Event("result", "x" * 5000),))
         self.assertLess(len(build_digest(session)), 1000)

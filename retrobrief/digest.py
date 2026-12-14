@@ -6,9 +6,9 @@ from retrobrief.redact import redact
 from retrobrief.transcript import Event, Session
 
 DEFAULT_MAX_CHARS = 60_000
-EVENT_MAX_CHARS = {"prompt": 2000, "say": 1200, "tool": 300, "result": 600}
+EVENT_MAX_CHARS = {"prompt": 2000, "summary": 2000, "say": 1200, "tool": 300, "result": 600}
 OMITTED_MARKER_RESERVE = 40  # room for the "[… N steps omitted …]" line
-LABELS = {"prompt": "USER", "say": "AGENT", "tool": "TOOL", "result": "RESULT"}
+LABELS = {"prompt": "USER", "summary": "SUMMARY", "say": "AGENT", "tool": "TOOL", "result": "RESULT"}
 
 
 def _shorten(text: str, limit: int) -> str:

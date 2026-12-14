@@ -14,16 +14,16 @@ from pathlib import Path
 from typing import Mapping
 
 from retrobrief.retro import Retro
-from retrobrief.search import Result, query_terms, search
+from retrobrief.search import Result, search
 
 CHILD_ENV = "RETROBRIEF_CHILD"  # set on Retrobrief's own `claude -p` calls, so they skip this hook
-# BM25 score below which a match is too weak to be worth the context. Tuned on 9 real
-# prompts: relevant top matches scored 8.06 or more, irrelevant ones 3.95 or less.
-MIN_SCORE = 5.0
-# A long, chatty prompt picks up many stray single-word overlaps whose small scores add up
-# past MIN_SCORE. So the score must also be high per distinct prompt word. Tuned on 14 real
-# prompts: relevant top matches scored 0.57 or more per word, irrelevant ones 0.34 or less.
-MIN_SCORE_PER_TERM = 0.45
+# Share of the best possible score below which a match is too weak to be worth the context.
+# Raw BM25 scores grow with the size of the library, so a fixed score floor let more stray
+# matches through as retros were added; this share drifts far less. A long, chatty prompt has
+# many words no retro covers, so its share stays low. Tuned on the prompts in
+# tests/test_hook.py, in libraries of 5 to 502 retros, with and without words shared across
+# retros: relevant matches had 0.299 or more, irrelevant ones 0.201 or less.
+MIN_STRENGTH = 0.25
 MAX_RESULTS = 2
 MAX_CONTEXT_CHARS = 1500
 MIN_PROMPT_WORDS = 3
@@ -51,10 +51,9 @@ def _summary(retro: Retro, limit: int) -> str:
 
 
 def _strong_matches(prompt: str, folder: Path, skip: set[str]) -> list[Result]:
-    """The best retros for the prompt that clear both score floors, leaving out the ids in skip."""
-    floor = max(MIN_SCORE, MIN_SCORE_PER_TERM * len(query_terms(prompt)))
+    """The best retros for the prompt that clear MIN_STRENGTH, leaving out the ids in skip."""
     results = search(prompt, folder, limit=MAX_RESULTS + len(skip))
-    return [r for r in results if r.score >= floor and r.retro.session_id not in skip][:MAX_RESULTS]
+    return [r for r in results if r.strength >= MIN_STRENGTH and r.retro.session_id not in skip][:MAX_RESULTS]
 
 
 def _briefing(results: list[Result]) -> str:
