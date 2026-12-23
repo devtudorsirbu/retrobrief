@@ -28,6 +28,12 @@ MIN_STRENGTH = 0.2
 # The first prompt the hook searches in a session, and a pasted error, keep the low cut-off.
 FOLLOW_UP_MAX_WORDS, FOLLOW_UP_STRENGTH = 25, 0.5
 ERROR_WORDS = re.compile(r"error|exception|traceback|fail|exit code|enoent|denied|not found|cannot|undefined", re.I)
+# A line that starts the way error output does, so even one pasted line counts:
+# "TypeError: …", "error: …", "fatal: …", "npm ERR! …", "FAIL tests/…". "fix the failing test" does not.
+ERROR_OUTPUT = re.compile(
+    r"^\s*(?:\w*(?:Error|Exception|error)(?:\[\w+\])?:\s|fatal:\s|npm ERR!|FAIL\s|Traceback \(most recent call last\))",
+    re.MULTILINE,
+)
 MAX_OFFERS = 3
 MIN_PROMPT_WORDS = 3
 MAX_TITLE_CHARS, MAX_GOAL_CHARS = 100, 160
@@ -40,6 +46,7 @@ HEADER = (
     "Retrobrief: notes from past sessions that may fit this task. Each file holds one session's dead ends and tips. "
     "If a session worked on the same problem or part of the project as this task, read its file before you start. "
     "Sharing the project, the stack or house rules is not enough, so often none fits. "
+    "Notes can be out of date: if one disagrees with the project's own docs or code, trust those. "
     "The list also holds for later tasks in this conversation."
 )
 
@@ -61,9 +68,10 @@ def _offer(retro: Retro, folder: Path) -> str:
 
 
 def is_pasted_error(prompt: str) -> bool:
-    """A stack trace, or a line of error output under the first line."""
+    """A stack trace, a line that starts like error output, or a line with error words under the first line."""
     lines = [line for line in prompt.splitlines() if line.strip()]
-    return bool(STACK_FRAME.search(prompt)) or any(ERROR_WORDS.search(line) for line in lines[1:])
+    return (bool(STACK_FRAME.search(prompt) or ERROR_OUTPUT.search(prompt))
+            or any(ERROR_WORDS.search(line) for line in lines[1:]))
 
 
 def is_short_follow_up(prompt: str) -> bool:

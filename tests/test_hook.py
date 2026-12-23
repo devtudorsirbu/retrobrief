@@ -98,6 +98,11 @@ class HookTest(unittest.TestCase):
         context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
         self.assertIn('- "Restyle a side menu" File: ', context)
 
+    def test_tells_claude_to_trust_the_project_over_an_old_note(self):
+        context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("can be out of date", context.splitlines()[0])
+        self.assertIn("trust those", context.splitlines()[0])
+
     def test_shows_when_the_retro_was_written(self):
         write_retro(Retro("a1", "Restyle a side menu", "~/p", "2026-03-04T10:00:00.000Z", ("ui",), BODY), self.folder)
         context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
@@ -292,6 +297,14 @@ class ShortFollowUpTest(unittest.TestCase):
         self.offered(self.UNRELATED_FIRST)
         self.assertTrue(self.offered("check the menu after the merge\nError: Cannot find module './menu-items' from the invoices page"))
 
+    def test_a_one_line_pasted_error_keeps_the_low_cut_off(self):
+        self.offered(self.UNRELATED_FIRST)
+        self.assertTrue(self.offered("TypeError: menu is undefined in the invoice grid component"))  # covers 0.28
+
+    def test_a_sentence_about_a_failing_test_is_still_a_follow_up(self):
+        self.offered(self.UNRELATED_FIRST)
+        self.assertFalse(self.offered("fix the failing menu test on the invoices page"))  # covers 0.44
+
     def test_prompts_the_hook_does_not_search_leave_the_next_one_first(self):
         self.assertFalse(self.offered("hi"))
         self.assertFalse(self.offered("/clear"))
@@ -312,6 +325,14 @@ class ShortFollowUpTest(unittest.TestCase):
         self.assertFalse(is_short_follow_up(" ".join(["word"] * (FOLLOW_UP_MAX_WORDS + 1))))
         self.assertFalse(is_short_follow_up("why?\n    at render (src/menu.tsx:12:5)"))
         self.assertFalse(is_short_follow_up("it broke\nTypeError: items is undefined"))
+        for error in ("TypeError: items is undefined", "Error: Cannot find module './menu-items'",
+                      "npm ERR! missing script: build", "fatal: not a git repository", "FAIL src/menu.test.ts"):
+            with self.subTest(error=error):
+                self.assertFalse(is_short_follow_up(error))
+        for sentence in ("fix the failing test", "the error message on the form is confusing",
+                         "why does the build fail on the phone?"):
+            with self.subTest(sentence=sentence):
+                self.assertTrue(is_short_follow_up(sentence))
 
 
 IMPORT_BODY = """## Goal

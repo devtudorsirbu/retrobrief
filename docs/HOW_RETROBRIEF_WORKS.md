@@ -276,11 +276,14 @@ have a retro called "Restyle a side menu to match newer settings pages".
    comes first.
 4. `hook.py` keeps at most 3 retros with a strength of 0.2 or more (see section 10 on how that was
    chosen). A **short follow-up** needs 0.5: a prompt of 25 words or fewer after the session's first
-   search, unless it holds a pasted error. The hook knows a prompt is not the first from the
+   search, unless it holds a pasted error. One line that starts like error output counts too
+   (`TypeError: …`, `fatal: …`, `npm ERR!`), but a sentence like "fix the failing test" does not.
+   The hook knows a prompt is not the first from the
    session's state file (step 5). With no state file, or one it can't read, the prompt counts as
    the first. For each one it writes **one line**: the title, the session's date, its goal, its tags
    and the full path of the file. A first paragraph tells Claude to read a file only if that session
-   worked on the same problem or part of the project.
+   worked on the same problem or part of the project. It also says that notes can be out of
+   date, so if one disagrees with the project's own docs or code, Claude should trust those.
 5. It leaves out any retro this session was already offered. It keeps those ids in
    a small file per session in `~/.retrobrief/briefed`, named after the `session_id`
    (only if the id is plain letters, digits, `-` and `_`, so it can't point outside that
@@ -313,9 +316,9 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 238 | Load retros, stem words, rank them with BM25, and match them to prompts |
-| `retrobrief/hook.py` | 143 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
+| `retrobrief/hook.py` | 151 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1217 | 125 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 1238 | 128 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 421 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
