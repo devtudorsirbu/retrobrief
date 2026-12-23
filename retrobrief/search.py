@@ -160,6 +160,11 @@ def _rarity(terms: set[str], docs: list[Counter]) -> dict[str, float]:
     return idf
 
 
+def _emphasis(frequency: int, length: int, average: float) -> float:
+    """BM25's word count: more mentions count more, but less and less, and less so in a long retro."""
+    return frequency * (K1 + 1) / (frequency + K1 * (1 - B + B * length / average))
+
+
 def search(query: str, folder: Path, limit: int = 5) -> list[Result]:
     retros = load_retros(folder)
     if not retros:
@@ -174,7 +179,7 @@ def search(query: str, folder: Path, limit: int = 5) -> list[Result]:
         for term, rarity in idf.items():
             frequency = doc.get(term, 0)
             if frequency:
-                score += rarity * frequency * (K1 + 1) / (frequency + K1 * (1 - B + B * length / average))
+                score += rarity * _emphasis(frequency, length, average)
         if score > 0:
             results.append(Result(retro, score))
     return sorted(results, key=lambda r: r.score, reverse=True)[:limit]
@@ -208,8 +213,10 @@ def common_words(docs: list[Counter]) -> set[str]:
 def match_prompt(prompt: str, folder: Path) -> list[Match]:
     """Retros that share a topic word with the prompt, best first, each judged on the prompt's best part for it.
 
-    How often a retro uses a word is ignored on purpose. It would favour a project's everyday
-    nouns, which a retro repeats, over the error message it quotes once.
+    How often a retro uses a word is left out of the strength, which decides if it fits at all: it
+    would favour a project's everyday nouns, which a retro repeats, over the error message it
+    quotes once. It does decide the order, with BM25. Many retros can mention the checkout page,
+    and the one about the checkout page must be among the few that are offered.
     """
     parts = prompt_parts(prompt)
     retros = load_retros(folder) if parts else []
@@ -217,7 +224,10 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
     headings = [set(_heading(retro)) for retro in retros]
     everyday = EVERYDAY_STEMS | common_words(docs)
     idf = _rarity(set().union(*parts), docs)
+    lengths = [sum(doc.values()) for doc in docs]
+    average_length = sum(lengths) / len(lengths) if lengths else 0.0
     best: dict[int, Match] = {}
+    rank: dict[int, float] = {}
     for words in parts:
         known = [idf[word] for word in words if word in idf]
         if not known:
@@ -228,6 +238,9 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
         average = sum(known) / len(known)
         weights = {w: idf.get(w, average) * (EVERYDAY_WEIGHT if w in everyday else 1.0) for w in words}
         whole = sum(weights.values())
+        # In the order, an everyday word counts at most half as much as any topic word. "Better" is rare
+        # in retros, and would lift one that says "better" over the one about the topic.
+        limit = EVERYDAY_WEIGHT * min((weights[w] for w in words if w in idf and w not in everyday), default=0.0)
         for index, (retro, doc, heading) in enumerate(zip(retros, docs, headings)):
             shared = {word for word in words if word in doc}
             if shared <= everyday:
@@ -235,4 +248,7 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
             covered = sum(weights[word] * (1.0 if word in heading else BODY_CREDIT) for word in shared)
             if index not in best or covered / whole > best[index].strength:
                 best[index] = Match(retro, covered / whole)
-    return sorted(best.values(), key=lambda match: match.strength, reverse=True)
+                rank[index] = sum(
+                    (min(weights[word], limit) if word in everyday else weights[word])
+                    * _emphasis(doc[word], lengths[index], average_length) for word in shared) / whole
+    return [best[index] for index in sorted(best, key=lambda index: rank[index], reverse=True)]

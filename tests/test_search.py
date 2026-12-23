@@ -117,6 +117,40 @@ class MatchPromptTest(unittest.TestCase):
         self.assertEqual(EVERYDAY_WORDS & STOP_WORDS, set())
 
 
+class OrderTest(unittest.TestCase):
+    """Only a few matches are offered, so the retro about a topic must come before ones that mention it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def add(self, session_id: str, title: str, body: str) -> None:
+        write_retro(_retro(session_id, title, (), body), self.folder)
+
+    def first(self, prompt: str) -> str:
+        return match_prompt(prompt, self.folder)[0].retro.session_id
+
+    def test_the_retro_about_the_topic_beats_passing_mentions(self):
+        # The file names of the others sort first, so a tie would hide "z9".
+        for n, title in enumerate(("Send the weekly emails again", "Move recipes into the menu", "Shrink the photos")):
+            self.add(f"a{n}", title, f"## Goal\n{title}.\n\n## Outcome\nWorked. The checkout page links to it.")
+        self.add("z9", "Regroup the order cards", "## Goal\nRegroup the cards on the checkout page.\n\n## Outcome\n"
+                 "Worked. The checkout has two columns, and all checkout cards share one component.")
+        self.assertEqual(self.first("I want to improve the checkout"), "z9")
+
+    def test_an_everyday_word_does_not_lift_a_passing_mention(self):
+        for n in range(12):
+            self.add(f"f{n:02d}", f"Work on topic{n}", f"## Goal\nWork on topic{n}.")
+        for n in range(3):
+            self.add(f"m{n}", f"Work on item{n}", f"## Goal\nWork on item{n}, which the checkout page links to.")
+        self.add("a0", "Click through the shop", "## Goal\nClick every page.\n\n## Outcome\nThe checkout looks better now.")
+        self.add("z9", "Regroup the checkout cards", "## Goal\nRegroup the cards on the checkout page.")
+        self.assertEqual(self.first("I want to make the checkout better"), "z9")
+
+
 class CommonWordsTest(unittest.TestCase):
     """In a big library, a word that many retros use names the project, not a topic."""
 

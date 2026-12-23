@@ -171,6 +171,9 @@ different question: "could this retro be about the same thing?" For that, `match
 
 A long prompt is cut into parts of about 16 different words, and its best part counts.
 
+Those two decide which retros **may** fit. BM25 then decides the **order**, because only three are
+offered: a retro that is about the checkout page comes before ones that mention it once.
+
 ### 4.6 Claude Code hooks
 
 A **hook** is a command that Claude Code runs at a fixed moment, such as before a
@@ -315,10 +318,10 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
-| `retrobrief/search.py` | 238 | Load retros, stem words, rank them with BM25, and match them to prompts |
+| `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 151 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1238 | 128 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 1272 | 130 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 421 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
@@ -599,6 +602,31 @@ retros there are enough to count them.
 
 **What it costs.** A new task typed as a short follow-up needs more in common with a retro. And the
 labels are few: 41 notes, most of them rated by Claude, from one repo.
+
+### The right note, but not in the first three
+
+In the first real session with the hook on, a task about one page was offered three notes that
+only mention that page. The library held a retro about exactly that page, and it was left out.
+Two things can cause this:
+
+- **Ties.** The strength counts a word once, so every retro that mentions the checkout page
+  scored the same, and the file name decided which three were offered.
+- **Everyday words.** In "make the checkout better", the word "better" is rare in retros, so one
+  that says "checkout" once and "better" once beat the retro about the checkout.
+
+Now BM25 decides the order, so a retro that uses the topic word often comes first. In that order an
+everyday word counts at most half as much as any topic word. The strength still decides which retros
+may fit, so the number of prompts with an offer stays the same.
+
+| Four invented projects, 78 prompts that need a note | Before | After |
+|---|---|---|
+| Right note offered, one project at a time | 71 | 71 |
+| Right note first, one project at a time | 56 | 58 |
+| Right note offered, all 22 retros in one library | 65 | 67 |
+| Right note first, all 22 retros in one library | 45 | 50 |
+
+Ordering by topic words alone was tried first. It fixed the same case, but in the larger library it
+offered the right note 62 times instead of 65.
 
 ### Other limits
 
