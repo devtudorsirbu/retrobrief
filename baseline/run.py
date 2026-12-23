@@ -46,7 +46,7 @@ from retrobrief.models import DEFAULT_MODELS, make_model  # noqa: E402
 from retrobrief.redact import redact  # noqa: E402
 from retrobrief.retro import make_retro, read_retro, write_retro  # noqa: E402
 from retrobrief.search import SENTENCE_END, match_prompt  # noqa: E402
-from retrobrief.transcript import _events_from_user, load_session  # noqa: E402
+from retrobrief.transcript import _block_text, _content, _events_from_user, load_session, persons_text  # noqa: E402
 
 MAX_READ_TO_RATE, MAX_SKIPPED_TO_RATE = 15, 8
 PROMPTS_TO_ASK_ABOUT, PROMPTS_PER_CALL = 60, 20
@@ -105,8 +105,11 @@ def ended(path: Path) -> str:
     return max(stamps) if stamps else ""
 
 
-def typed_prompts(path: Path) -> list[tuple[str, str]]:
-    """(time, text) of each prompt the hook would have searched for."""
+def typed_prompts(path: Path) -> list[tuple[str, str, str]]:
+    """(time, what the person typed, what the hook received) for each prompt the hook would have searched for.
+
+    The hook receives the whole message, with any text Claude Code put in front of it.
+    """
     prompts = []
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -116,12 +119,13 @@ def typed_prompts(path: Path) -> list[tuple[str, str]]:
                 continue
             if not isinstance(record, dict) or record.get("type") != "user" or record.get("isSidechain"):
                 continue
-            stamp = record.get("timestamp")
-            for event in _events_from_user(record):
-                text = event.text
-                if (event.kind == "prompt" and isinstance(stamp, str) and not text.startswith(("<", "/", "[Request interrupted"))
-                        and len(text.split()) >= MIN_PROMPT_WORDS):
-                    prompts.append((stamp, text))
+            if not any(event.kind == "prompt" for event in _events_from_user(record)):
+                continue
+            stamp, received = record.get("timestamp"), _block_text(_content(record))
+            text = persons_text(received)
+            if (isinstance(stamp, str) and not text.startswith(("<", "/", "[Request interrupted"))
+                    and len(text.split()) >= MIN_PROMPT_WORDS):
+                prompts.append((stamp, text, received))
     return prompts
 
 
@@ -155,17 +159,17 @@ def write_retros(paths: list[Path], folder: Path, assume_yes: bool) -> None:
 def replay(sessions: list[Path], retros: Path) -> tuple[int, list[dict]]:
     """Run every prompt through the hook in time order. Returns the number of prompts, and those with an offer."""
     ready = sorted((ended(p), retros / f"{p.stem}.md") for p in sessions if (retros / f"{p.stem}.md").exists())
-    prompts = sorted((stamp, p.stem, text) for p in sessions for stamp, text in typed_prompts(p))
+    prompts = sorted((stamp, p.stem, text, received) for p in sessions for stamp, text, received in typed_prompts(p))
     count, offered = 0, []
     with tempfile.TemporaryDirectory() as tmp:
         library, state = Path(tmp) / "retros", Path(tmp) / "briefed"
         library.mkdir()
-        for stamp, session_id, text in prompts:
+        for stamp, session_id, text, received in prompts:
             while ready and ready[0][0] < stamp:
                 shutil.copy(ready.pop(0)[1], library)
             # The hook sees every prompt, so it knows which one came first in a session,
             # but prompts from before the first retro are not counted.
-            output = run_hook(json.dumps({"prompt": text, "session_id": session_id}), library, {}, state)
+            output = run_hook(json.dumps({"prompt": received, "session_id": session_id}), library, {}, state)
             if not any(library.iterdir()):
                 continue
             count += 1

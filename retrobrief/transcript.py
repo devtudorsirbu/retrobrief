@@ -71,7 +71,7 @@ def _summarize_tool(name: str, tool_input: Any) -> str:
     return name
 
 
-def _persons_text(text: str) -> str:
+def persons_text(text: str) -> str:
     """The text with the injected blocks at its start removed."""
     start = 0
     while match := INJECTED_BLOCK.match(text, start):
@@ -87,7 +87,7 @@ def _events_from_user(record: dict) -> list[Event]:
         summary = _block_text(content).strip()
         return [Event("summary", summary)] if summary else []
     if isinstance(content, str):
-        text = _persons_text(content)
+        text = persons_text(content)
         return [Event("prompt", text)] if text else []
     events = []
     for block in content if isinstance(content, list) else []:
@@ -95,7 +95,7 @@ def _events_from_user(record: dict) -> list[Event]:
             continue
         if block.get("type") == "tool_result":
             events.append(Event("result", _block_text(block.get("content")).strip(), bool(block.get("is_error"))))
-        elif block.get("type") == "text" and (text := _persons_text(_text(block.get("text")))):
+        elif block.get("type") == "text" and (text := persons_text(_text(block.get("text")))):
             events.append(Event("prompt", text))
     return events
 

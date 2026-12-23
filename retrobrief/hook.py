@@ -18,6 +18,7 @@ from typing import Mapping
 
 from retrobrief.retro import Retro
 from retrobrief.search import STACK_FRAME, match_prompt
+from retrobrief.transcript import persons_text
 
 CHILD_ENV = "RETROBRIEF_CHILD"  # set on Retrobrief's own `claude -p` calls, so they skip this hook
 # How much of the prompt a retro must cover to be offered. Low on purpose: an offer that doesn't
@@ -136,7 +137,11 @@ def run_hook(payload: str, folder: Path, env: Mapping[str, str], briefed_dir: Pa
     except json.JSONDecodeError:
         return ""
     prompt = data.get("prompt") if isinstance(data, dict) else None
-    if not isinstance(prompt, str) or prompt.lstrip().startswith("/") or len(prompt.split()) < MIN_PROMPT_WORDS:
+    if not isinstance(prompt, str):
+        return ""
+    # Claude Code can put thousands of characters of its own, such as browser instructions, before the message.
+    prompt = persons_text(prompt)
+    if prompt.startswith("/") or len(prompt.split()) < MIN_PROMPT_WORDS:
         return ""
     state = _state_file(briefed_dir, data.get("session_id"))
     offered = _already_offered(state) if state else None

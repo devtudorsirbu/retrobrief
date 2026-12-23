@@ -270,7 +270,8 @@ have a retro called "Restyle a side menu to match newer settings pages".
 
 1. Claude Code runs the hook command from `.claude/settings.json` and sends
    `{"prompt": "…", …}` on stdin.
-2. `hook.py` checks three things before it searches:
+2. `hook.py` removes any text that Claude Code put in front of your message (section 4.1), then
+   checks three things before it searches:
    - Is `RETROBRIEF_CHILD` set? If yes, this is Retrobrief's own model call, so it stops. Without
      this **loop guard**, Retrobrief's `claude -p` would trigger the hook too.
    - Does the prompt start with `/`? Slash commands are skipped.
@@ -319,10 +320,10 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
-| `retrobrief/hook.py` | 151 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
+| `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1272 | 130 tests, one file per module; run `python3 -m unittest` |
-| `baseline/run.py` | 421 | Replays your own prompts through the hook and asks if the notes help |
+| `tests/` | 1311 | 134 tests, one file per module; run `python3 -m unittest` |
+| `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
 | `.github/workflows/tests.yml` | 30 | Runs the tests on Python 3.10 to 3.14 on every push |
@@ -607,8 +608,8 @@ labels are few: 41 notes, most of them rated by Claude, from one repo.
 
 In the first real session with the hook on, a task about one page was offered three notes that
 only mention that page, and not the retro about it. The order looked like the cause, but it wasn't:
-given the same prompt again, the same version did offer that retro, second of three. Why the session
-didn't get it is still open. Looking into the order did show two weaknesses:
+given the same prompt again, the same version did offer that retro, second of three. The next
+section has the real cause. Looking into the order did show two weaknesses:
 
 - **Ties.** The strength counts a word once, so every retro that mentions the checkout page
   scored the same, and the file name decided which three were offered.
@@ -619,7 +620,8 @@ Now BM25 decides the order, so a retro that uses the topic word often comes firs
 everyday word counts at most half as much as any topic word. The strength still decides which retros
 may fit, so the number of prompts with an offer hardly changes: on the real repo it went from 286 to
 287 of 1,500, and all 6 helpful notes are still offered. There, 48 prompts got a different set of
-notes. Whether those sets are better has not been judged yet.
+notes. Claude judged 15 of those blind: the new set was better 5 times, the old one 3 times, and 7
+were equal. So on that repo there is no clear gain, and no clear loss.
 
 | Four invented projects, 78 prompts that need a note | Before | After |
 |---|---|---|
@@ -630,6 +632,18 @@ notes. Whether those sets are better has not been judged yet.
 
 Ordering by topic words alone was tried first. It fixed both weaknesses, but in the larger library it
 offered the right note 62 times instead of 65.
+
+### Text the person never typed
+
+The real cause of that miss: Claude Code had put about 4,600 characters of its browser instructions
+in front of the message, and the hook searched all of it. The best match was with the instructions,
+not with the task. (The hook's input isn't recorded, but the same message with that text in front
+gives exactly the offers the session got.) `transcript.py` already removed such blocks when it wrote a retro, but the hook
+didn't. Now both use the same function, `persons_text()`.
+
+On the real repo, 86 of 1,569 prompts came with such a block. The replay in `baseline/run.py` had
+missed it, because it gave the hook the cleaned text. It now gives the hook what Claude Code sent.
+The lesson: a test must feed the code the same input it gets in real use.
 
 ### Other limits
 

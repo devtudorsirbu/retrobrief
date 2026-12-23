@@ -262,6 +262,45 @@ class OfferOncePerSessionTest(unittest.TestCase):
         self.assertIn("could not save briefing state", err.getvalue())
 
 
+class AddedTextTest(unittest.TestCase):
+    """Claude Code can put its own text in front of a message. The hook must search only what the person typed."""
+
+    ADDED = ("<browser_instruction># Browser tools\nTake a screenshot of the invoice page before you click. Read the table, "
+             "scroll the grid and check the console for errors.\n" + "Prefer the invoice grid over screenshots.\n" * 40
+             + "</browser_instruction>\n")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.folder, self.state = root / "retros", root / "briefed"
+        write_retro(Retro("a1", "Restyle a side menu to match the settings pages", "~/p", "", ("ui",), BODY), self.folder)
+        for n in range(4):
+            write_retro(Retro(f"i{n}", f"Fix the invoice grid, part {n}", "~/p", "", ("invoice", "grid"),
+                              "## Goal\nFix the invoice table and take a screenshot of the console."), self.folder)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def offers(self, prompt: str, session_id: str) -> str:
+        return _context(run_hook(_session_payload(prompt, session_id), self.folder, {}, self.state))
+
+    def test_added_text_does_not_change_the_offers(self):
+        plain = self.offers(MENU_PROMPT, "plain")
+        self.assertIn("Restyle a side menu", plain)
+        self.assertEqual(self.offers(self.ADDED + MENU_PROMPT, "added"), plain)
+
+    def test_a_message_that_is_only_added_text_is_not_searched(self):
+        self.assertEqual(self.offers(self.ADDED, "sess"), "")
+        self.assertFalse((self.state / "sess").exists())  # the next message is still the session's first
+
+    def test_a_command_after_added_text_is_not_searched(self):
+        self.assertEqual(self.offers(self.ADDED + "/review the side menu settings", "sess"), "")
+
+    def test_added_text_does_not_make_a_short_follow_up_long(self):
+        self.offers("write a haiku about autumn leaves", "sess")
+        self.assertEqual(self.offers(self.ADDED + "check the menu after the merge, then the painting", "sess"), "")
+
+
 class ShortFollowUpTest(unittest.TestCase):
     """After a session's first search, a short prompt goes on with the task at hand: it needs a stronger match."""
 

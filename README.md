@@ -145,6 +145,7 @@ not repeated.
 - Filler words such as "the" and "please" are ignored, and so are single letters, stack-trace
   lines and the words "claude" and "code", which nearly every retro of a Claude Code session
   contains.
+- Text that Claude Code adds in front of your message, such as its browser instructions, is ignored.
 - Prompts under 3 words and slash commands are skipped.
 - Notes can be out of date, so Claude is told to trust the project's own docs and code over a
   note that disagrees with them.
