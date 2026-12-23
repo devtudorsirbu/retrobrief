@@ -3,7 +3,9 @@ import unittest
 from pathlib import Path
 
 from retrobrief.retro import Retro, write_retro
-from retrobrief.search import MAX_PARTS, EVERYDAY_WORDS, STOP_WORDS, match_prompt, prompt_parts, search, stem
+from retrobrief.search import (
+    COMMON_MIN_RETROS, EVERYDAY_WORDS, MAX_PARTS, STOP_WORDS, match_prompt, prompt_parts, search, stem,
+)
 
 
 def _retro(session_id: str, title: str, tags: tuple[str, ...], body: str) -> Retro:
@@ -113,6 +115,40 @@ class MatchPromptTest(unittest.TestCase):
 
     def test_everyday_words_are_not_also_filler_words(self):
         self.assertEqual(EVERYDAY_WORDS & STOP_WORDS, set())
+
+
+class CommonWordsTest(unittest.TestCase):
+    """In a big library, a word that many retros use names the project, not a topic."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        body = "## Goal\nRemove an old worktree that held a stale lockfile."
+        write_retro(_retro("w0", "Clean up an old worktree", ("git",), body), self.folder)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def library_of(self, size: int) -> None:
+        """The worktree retro and size - 1 others, of which a third also work in a worktree."""
+        for n in range(size - 1):
+            where = " in a worktree" if n % 3 == 0 else ""
+            write_retro(_retro(f"z{n:02d}", f"Work on topic{n}", (), f"## Goal\nWork on topic{n}{where}."), self.folder)
+
+    def matched(self, prompt: str) -> list[str]:
+        return [m.retro.session_id for m in match_prompt(prompt, self.folder)]
+
+    def test_a_word_in_many_retros_is_not_enough_in_a_big_library(self):
+        self.library_of(COMMON_MIN_RETROS)
+        self.assertEqual(self.matched("remove the old worktree"), [])
+
+    def test_it_still_counts_in_a_small_library(self):
+        self.library_of(COMMON_MIN_RETROS - 1)
+        self.assertEqual(self.matched("remove the old worktree")[0], "w0")
+
+    def test_a_real_topic_word_next_to_it_still_matches(self):
+        self.library_of(COMMON_MIN_RETROS)
+        self.assertEqual(self.matched("remove the worktree with the stale lockfile"), ["w0"])
 
 
 class StemTest(unittest.TestCase):

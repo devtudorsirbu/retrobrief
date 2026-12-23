@@ -17,12 +17,17 @@ from pathlib import Path
 from typing import Mapping
 
 from retrobrief.retro import Retro
-from retrobrief.search import match_prompt
+from retrobrief.search import STACK_FRAME, match_prompt
 
 CHILD_ENV = "RETROBRIEF_CHILD"  # set on Retrobrief's own `claude -p` calls, so they skip this hook
 # How much of the prompt a retro must cover to be offered. Low on purpose: an offer that doesn't
 # fit costs Claude one line, and a lesson that isn't offered is lost.
 MIN_STRENGTH = 0.2
+# A short follow-up in the middle of a session ("now try it on the phone layout") goes on
+# with a task Claude already has. It brought most of the needless offers, so it needs a stronger match.
+# The first prompt the hook searches in a session, and a pasted error, keep the low cut-off.
+FOLLOW_UP_MAX_WORDS, FOLLOW_UP_STRENGTH = 25, 0.5
+ERROR_WORDS = re.compile(r"error|exception|traceback|fail|exit code|enoent|denied|not found|cannot|undefined", re.I)
 MAX_OFFERS = 3
 MIN_PROMPT_WORDS = 3
 MAX_TITLE_CHARS, MAX_GOAL_CHARS = 100, 160
@@ -55,9 +60,21 @@ def _offer(retro: Retro, folder: Path) -> str:
     return f"- {about}{tags} File: {folder.absolute() / (retro.session_id + '.md')}"
 
 
-def find_offers(prompt: str, folder: Path, skip: set[str]) -> list[Retro]:
+def is_pasted_error(prompt: str) -> bool:
+    """A stack trace, or a line of error output under the first line."""
+    lines = [line for line in prompt.splitlines() if line.strip()]
+    return bool(STACK_FRAME.search(prompt)) or any(ERROR_WORDS.search(line) for line in lines[1:])
+
+
+def is_short_follow_up(prompt: str) -> bool:
+    """Short enough to go on with the task at hand. Only asked about prompts after a session's first."""
+    return len(prompt.split()) <= FOLLOW_UP_MAX_WORDS and not is_pasted_error(prompt)
+
+
+def find_offers(prompt: str, folder: Path, skip: set[str], follow_up: bool = False) -> list[Retro]:
     """The retros that may fit the prompt, best first, leaving out the ids in skip."""
-    fitting = [m.retro for m in match_prompt(prompt, folder) if m.strength >= MIN_STRENGTH]
+    floor = FOLLOW_UP_STRENGTH if follow_up else MIN_STRENGTH
+    fitting = [m.retro for m in match_prompt(prompt, folder) if m.strength >= floor]
     return [retro for retro in fitting if retro.session_id not in skip][:MAX_OFFERS]
 
 
@@ -76,18 +93,20 @@ def _state_file(briefed_dir: Path | None, session_id: object) -> Path | None:
     return briefed_dir / session_id
 
 
-def _already_offered(state: Path) -> set[str]:
+def _already_offered(state: Path) -> set[str] | None:
+    """The retros offered to this session so far, or None if the hook has not searched in it yet, or can't tell."""
     try:
         return set(state.read_text(encoding="utf-8").split())
     except FileNotFoundError:
-        return set()
+        return None
     except OSError as error:
         print(f"retrobrief hook: could not read briefing state: {error}", file=sys.stderr)
-        return set()
+        return None
 
 
 def _remember(state: Path, retro_ids: list[str]) -> None:
-    """Record the offered retros, and drop state older than STATE_MAX_AGE_SECONDS. Never fails the hook."""
+    """Record the offered retros (none creates the file, which marks the session as searched once),
+    and drop state older than STATE_MAX_AGE_SECONDS. Never fails the hook."""
     try:
         state.parent.mkdir(parents=True, exist_ok=True)
         with state.open("a", encoding="utf-8") as file:
@@ -112,10 +131,13 @@ def run_hook(payload: str, folder: Path, env: Mapping[str, str], briefed_dir: Pa
     if not isinstance(prompt, str) or prompt.lstrip().startswith("/") or len(prompt.split()) < MIN_PROMPT_WORDS:
         return ""
     state = _state_file(briefed_dir, data.get("session_id"))
-    retros = find_offers(prompt, folder, _already_offered(state) if state else set())
+    offered = _already_offered(state) if state else None
+    # With no state, this is the session's first search, or the hook can't tell: both count as the first.
+    follow_up = offered is not None and is_short_follow_up(prompt)
+    retros = find_offers(prompt, folder, offered or set(), follow_up)
+    if state and (retros or offered is None):
+        _remember(state, [retro.session_id for retro in retros])
     if not retros:
         return ""
-    if state:
-        _remember(state, [retro.session_id for retro in retros])
     context = _briefing(retros, folder)
     return json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}})

@@ -63,6 +63,8 @@ you start, if you were that agent. The agent was told:
 Don't do any of the tasks. Reply with only a JSON object from item number to a list of note \
 letters, leaving out items where you would read none, like {{"2": ["a"], "7": ["b", "c"]}}.
 {items}"""
+# Ratings that Claude made, kept apart from yours: they are carried over, but not counted in the summary.
+CLAUDE_RATING_FIELDS = ("claude_useful", "claude_why")
 # What the same line was called before the hook made offers.
 FORMER_LABELS = {"Helpful notes, of those Claude would read": "Helpful briefings"}
 TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"([^"]+)"')
@@ -161,10 +163,12 @@ def replay(sessions: list[Path], retros: Path) -> tuple[int, list[dict]]:
         for stamp, session_id, text in prompts:
             while ready and ready[0][0] < stamp:
                 shutil.copy(ready.pop(0)[1], library)
+            # The hook sees every prompt, so it knows which one came first in a session,
+            # but prompts from before the first retro are not counted.
+            output = run_hook(json.dumps({"prompt": text, "session_id": session_id}), library, {}, state)
             if not any(library.iterdir()):
                 continue
             count += 1
-            output = run_hook(json.dumps({"prompt": text, "session_id": session_id}), library, {}, state)
             if output:
                 context = json.loads(output)["hookSpecificOutput"]["additionalContext"]
                 notes = [{"retro": Path(line.rsplit(" File: ", 1)[1]).stem, "line": line.rsplit(" File: ", 1)[0]}
@@ -359,12 +363,12 @@ def main() -> None:
              for item in sample for note in item["notes"] if "read" in note]
     if not asked:
         sys.exit("Claude gave no usable answers. Run this again to retry.")
-    if results_file.exists():  # keep the ratings from an earlier run
+    if results_file.exists():  # keep the ratings from an earlier run, yours and Claude's
         last = json.loads(results_file.read_text(encoding="utf-8")).get("notes", [])
-        rated = {(*key(n), n["retro"]): n["useful"] for n in last if "useful" in n}
+        kept = ("useful", *CLAUDE_RATING_FIELDS)
+        rated = {(*key(n), n["retro"]): {f: n[f] for f in kept if f in n} for n in last}
         for note in asked:
-            if (*key(note), note["retro"]) in rated:
-                note["useful"] = rated[(*key(note), note["retro"])]
+            note.update(rated.get((*key(note), note["retro"]), {}))
     read, skipped = [n for n in asked if n["read"]], [n for n in asked if not n["read"]]
     prompts_asked = len({key(n) for n in asked})
     print(f"Of {len(asked)} notes offered with {prompts_asked} prompts, Claude would read {len(read)}.")

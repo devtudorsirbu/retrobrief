@@ -164,7 +164,8 @@ different question: "could this retro be about the same thing?" For that, `match
 `search.py` checks two things:
 
 - **A topic word in common.** **Everyday words** ("fix", "build", "start") are not topic words, and
-  file endings (".md") are ignored.
+  file endings (".md") are ignored. With 20 retros or more, a word found in 30% of them is a
+  **project word**, and counts as an everyday word too.
 - **Strength.** How much of the prompt the retro covers, from 0 to 1. Rare words count more,
   everyday words half, and words found only in the retro's body 0.7 of a title word.
 
@@ -274,14 +275,19 @@ have a retro called "Restyle a side menu to match newer settings pages".
 3. `match_prompt()` compares the prompt with each retro (section 4.5). The side-menu retro
    comes first.
 4. `hook.py` keeps at most 3 retros with a strength of 0.2 or more (see section 10 on how that was
-   chosen). For each one it writes **one line**: the title, the session's date, its goal, its tags
+   chosen). A **short follow-up** needs 0.5: a prompt of 25 words or fewer after the session's first
+   search, unless it holds a pasted error. The hook knows a prompt is not the first from the
+   session's state file (step 5). With no state file, or one it can't read, the prompt counts as
+   the first. For each one it writes **one line**: the title, the session's date, its goal, its tags
    and the full path of the file. A first paragraph tells Claude to read a file only if that session
    worked on the same problem or part of the project.
 5. It leaves out any retro this session was already offered. It keeps those ids in
    a small file per session in `~/.retrobrief/briefed`, named after the `session_id`
    (only if the id is plain letters, digits, `-` and `_`, so it can't point outside that
    folder). Without this, ten prompts about the same bug would bring in the same line
-   ten times.
+   ten times. The file is made on the session's first search even if nothing is offered, so the
+   next prompt is known to be a follow-up. "hi" and slash commands are not searched, so a task
+   typed after them is still the first.
 6. It prints the JSON. Claude sees the offers along with your prompt.
 7. If one fits, Claude reads that file, usually as its first step, and starts with its dead ends and
    tips. If none fits, it carries on.
@@ -306,11 +312,11 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
-| `retrobrief/search.py` | 226 | Load retros, stem words, rank them with BM25, and match them to prompts |
-| `retrobrief/hook.py` | 121 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
+| `retrobrief/search.py` | 238 | Load retros, stem words, rank them with BM25, and match them to prompts |
+| `retrobrief/hook.py` | 143 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1123 | 114 tests, one file per module; run `python3 -m unittest` |
-| `baseline/run.py` | 417 | Replays your own prompts through the hook and asks if the notes help |
+| `tests/` | 1217 | 125 tests, one file per module; run `python3 -m unittest` |
+| `baseline/run.py` | 421 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
 | `.github/workflows/tests.yml` | 30 | Runs the tests on Python 3.10 to 3.14 on every push |
@@ -333,6 +339,7 @@ changed after creation, so no function can quietly alter data another one relies
 | Hook offers one line per retro; Claude reads the file | Claude can tell which note fits, words can't | One extra step for Claude, and a permission to set up |
 | Hook never blocks | A helper should never get in your way | A broken hook fails quietly (only stderr shows it) |
 | Offer each retro once per session | An offer costs tokens once, not on every prompt | After compaction, an earlier offer isn't repeated |
+| A short follow-up needs a stronger match | Most needless offers came on follow-ups to a task Claude already had | A new task typed as a short follow-up needs more in common |
 | Project-only hook | Safe trial before going global | Other projects don't benefit yet |
 
 ---
@@ -522,7 +529,8 @@ takes meaning, not words.
 Claude does understand meaning, and it is there anyway. So the hook no longer decides which note
 fits. It offers up to three, one line each, and Claude reads the ones that fit. That changes what
 the matching has to do: an offer that doesn't fit costs a line, so the cut-off can be low, and most
-of the stricter scoring above could go. The rule left is one shared topic word and a strength of 0.2.
+of the stricter scoring above could go. The rule left is one shared topic word and a strength of 0.2,
+with a stricter one for short follow-ups (see "Fewer offers on short follow-ups" below).
 
 It was tested with real `claude -p` sessions (Sonnet) in a stand-in project, with the hook on, and
 with prompts from the third invented project, which played no part in choosing the rule or the
@@ -544,6 +552,50 @@ note is an extra step for Claude, and it needs a permission when the retros are 
 **What is not known yet.** These are invented prompts. In a long real session Claude may skip offers
 more often. `baseline/run.py` measures it on your own prompts, but it asks Claude about many at once,
 and then Claude is choosier: for the same 22 prompts it read no needless note at all.
+
+### Fewer offers on short follow-ups
+
+The same real repo, now with retros of 44 of its sessions. Replayed in time order, 385 of its
+1,363 prompts came with an offer. For 60 of them, picked at random, Claude was asked which notes it
+would read: 21 of the 114. Each of those 21 was then followed into the session that came next, to
+see whether it helped. 5 did: 4 rated by the owner, 1 by Claude after reading the session.
+
+Most of the others fell into two groups:
+
+- **Short follow-ups.** A prompt like "now try it on the phone layout", in the middle of a task,
+  where Claude already had all it needed. One such prompt brought three notes, all read, none used.
+- **Project words.** Words that most sessions of the repo use, like "worktree" in a repo that
+  works in worktrees, matched notes about other tasks.
+
+Two changes were tried on the same prompts:
+
+- **(a)** A short follow-up (25 words or fewer, not the session's first search, no pasted error)
+  needs a strength of 0.5 instead of 0.2.
+- **(b)** With 20 retros or more, a word found in 30% of them counts as an everyday word.
+
+| | Prompts with an offer | Read but not helpful, still offered | Rightly skipped, still offered | Helpful, still offered |
+|---|---|---|---|---|
+| Before | 385 | 16 of 16 | 19 of 19 | 6 of 6 |
+| (a) | 278 | 7 of 16 | 10 of 19 | 6 of 6 |
+| (b) | 361 | 11 of 16 | 13 of 19 | 6 of 6 |
+| (a) and (b), now in the hook | 256 | 7 of 16 | 8 of 19 | 6 of 6 |
+
+"Rightly skipped" are 19 notes Claude would not read that were checked and didn't fit. "Helpful"
+holds the 5 above and one note Claude skipped but should have read. 1,114 of the 1,363 prompts are
+short follow-ups, so (a) does most of the work. Twenty prompts that lose their offer, picked at
+random, were followed into their sessions: none lost a note that would have helped.
+
+Limits close to these give similar numbers, but at a strength of 0.6 one helpful note is lost, so
+0.5 is near the edge. A third rule, that a short follow-up must share two topic words with the
+note, cut the offers to 170 but lost a note the owner had rated helpful, so it was left out.
+
+Section "What a test on a real repo showed" found that learning common words from your own
+sessions did no better than a fixed list. That was about everyday words, with a small library.
+Project words are the project's own nouns, which no fixed list can know, and with 20 or more
+retros there are enough to count them.
+
+**What it costs.** A new task typed as a short follow-up needs more in common with a retro. And the
+labels are few: 41 notes, most of them rated by Claude, from one repo.
 
 ### Other limits
 
@@ -610,3 +662,5 @@ Do these in order. Each one should take 5 to 15 minutes.
 | **Stem** | A word with its plain English ending cut off, so "failed" and "failing" both become "fail" |
 | **Strength** | How much of a prompt (or of its best part) a retro covers, from 0 to 1 |
 | **Everyday words** | Words people type about any task ("fix", "build"), which don't show what a prompt is about |
+| **Project words** | Words found in 30% or more of a library of 20+ retros; they count as everyday words |
+| **Short follow-up** | A prompt of 25 words or fewer after a session's first search, with no pasted error |

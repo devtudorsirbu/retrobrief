@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-from retrobrief.hook import CHILD_ENV, MAX_GOAL_CHARS, MAX_OFFERS, run_hook
+from retrobrief.hook import CHILD_ENV, FOLLOW_UP_MAX_WORDS, MAX_GOAL_CHARS, MAX_OFFERS, is_short_follow_up, run_hook
 from retrobrief.retro import Retro, write_retro
 
 BODY = """## Goal
@@ -168,8 +168,9 @@ class SharedWordsLibraryTest(unittest.TestCase):
         write_retro(Retro("a1", "Restyle a side menu to match the settings pages", "~/p", "", ("ui", "nextjs"), BODY),
                     self.folder)
         shared = ("page", "settings", "style", "old", "menu", "side", "test", "fix", "button", "form", "list", "layout")
+        # Each word is in a sixth of the retros: shared, but below COMMON_SHARE, where it would name the project.
         for n in range(300):
-            words = " ".join(shared[(n + k) % len(shared)] for k in range(4))
+            words = " ".join(shared[(n + k) % len(shared)] for k in range(2))
             body = f"## Goal\nWork on topic{n}: {words}.\n\n## Outcome\nDone."
             write_retro(Retro(f"z{n:04d}", f"Work on topic{n}", "~/p", "", (f"topic{n}",), body), self.folder)
 
@@ -254,6 +255,63 @@ class OfferOncePerSessionTest(unittest.TestCase):
             output = self.hook(MENU_PROMPT)
         self.assertIn("Restyle a side menu", _context(output))
         self.assertIn("could not save briefing state", err.getvalue())
+
+
+class ShortFollowUpTest(unittest.TestCase):
+    """After a session's first search, a short prompt goes on with the task at hand: it needs a stronger match."""
+
+    WEAK = "check the menu after the merge, then the invoices"  # covers about a third of the menu retro
+    UNRELATED_FIRST = "write a haiku about autumn leaves"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.folder, self.state = root / "retros", root / "briefed"
+        write_retro(Retro("a1", "Restyle a side menu to match the settings pages", "~/p", "", ("ui", "nextjs"), BODY),
+                    self.folder)
+        write_unrelated_retros(self.folder)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def offered(self, prompt: str, session_id: str | None = "sess-1") -> bool:
+        return "Restyle a side menu" in _context(run_hook(_session_payload(prompt, session_id), self.folder, {}, self.state))
+
+    def test_the_first_prompt_keeps_the_low_cut_off(self):
+        self.assertTrue(self.offered(self.WEAK))
+
+    def test_a_weak_short_follow_up_gets_nothing(self):
+        self.assertFalse(self.offered(self.UNRELATED_FIRST))
+        self.assertFalse(self.offered(self.WEAK))
+
+    def test_a_strong_short_follow_up_is_still_offered(self):
+        self.offered(self.UNRELATED_FIRST)
+        self.assertTrue(self.offered("the side menu still uses the old settings style"))
+
+    def test_a_pasted_error_keeps_the_low_cut_off(self):
+        self.offered(self.UNRELATED_FIRST)
+        self.assertTrue(self.offered("check the menu after the merge\nError: Cannot find module './menu-items' from the invoices page"))
+
+    def test_prompts_the_hook_does_not_search_leave_the_next_one_first(self):
+        self.assertFalse(self.offered("hi"))
+        self.assertFalse(self.offered("/clear"))
+        self.assertTrue(self.offered(self.WEAK))
+
+    def test_with_no_session_id_every_prompt_counts_as_the_first(self):
+        self.offered(self.UNRELATED_FIRST, None)
+        self.assertTrue(self.offered(self.WEAK, None))
+
+    def test_unreadable_state_counts_as_the_first(self):
+        (self.state / "sess-1").mkdir(parents=True)
+        with redirect_stderr(io.StringIO()):
+            self.offered(self.UNRELATED_FIRST)
+            self.assertTrue(self.offered(self.WEAK))
+
+    def test_long_prompts_and_pasted_errors_are_not_short_follow_ups(self):
+        self.assertTrue(is_short_follow_up(self.WEAK))
+        self.assertFalse(is_short_follow_up(" ".join(["word"] * (FOLLOW_UP_MAX_WORDS + 1))))
+        self.assertFalse(is_short_follow_up("why?\n    at render (src/menu.tsx:12:5)"))
+        self.assertFalse(is_short_follow_up("it broke\nTypeError: items is undefined"))
 
 
 IMPORT_BODY = """## Goal

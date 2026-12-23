@@ -54,6 +54,9 @@ EVERYDAY_WORDS = frozenset(
     week well whole wire wonder word work worry write wrong yeah yep yesterday yet""".split()
 )
 EVERYDAY_WEIGHT = 0.5  # how much an everyday word counts in a prompt, next to 1 for a topic word
+# In a library this big, a word found in this share of the retros names the project, not a topic
+# ("worktree", "migration" in a repo that uses them every day), so it counts as an everyday word.
+COMMON_MIN_RETROS, COMMON_SHARE = 20, 0.3
 BODY_CREDIT = 0.7  # what a prompt word found only in a retro's body is worth, next to 1 for its title and tags
 # A long prompt is matched in parts of about this many different words, and its best part counts.
 # As a whole, every sentence about something else would count against a match.
@@ -194,6 +197,14 @@ def prompt_parts(prompt: str) -> list[set[str]]:
     return parts if len(parts) <= MAX_PARTS else parts[: MAX_PARTS // 2] + parts[-(MAX_PARTS // 2):]
 
 
+def common_words(docs: list[Counter]) -> set[str]:
+    """Words in at least COMMON_SHARE of the retros, once there are COMMON_MIN_RETROS of them."""
+    if len(docs) < COMMON_MIN_RETROS:
+        return set()
+    containing = Counter(word for doc in docs for word in doc)
+    return {word for word, count in containing.items() if count >= COMMON_SHARE * len(docs)}
+
+
 def match_prompt(prompt: str, folder: Path) -> list[Match]:
     """Retros that share a topic word with the prompt, best first, each judged on the prompt's best part for it.
 
@@ -204,6 +215,7 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
     retros = load_retros(folder) if parts else []
     docs = [_document(retro) for retro in retros]
     headings = [set(_heading(retro)) for retro in retros]
+    everyday = EVERYDAY_STEMS | common_words(docs)
     idf = _rarity(set().union(*parts), docs)
     best: dict[int, Match] = {}
     for words in parts:
@@ -214,11 +226,11 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
         # its own would be the largest possible, and grow with the library, so matches would
         # fade as retros were added.
         average = sum(known) / len(known)
-        weights = {w: idf.get(w, average) * (EVERYDAY_WEIGHT if w in EVERYDAY_STEMS else 1.0) for w in words}
+        weights = {w: idf.get(w, average) * (EVERYDAY_WEIGHT if w in everyday else 1.0) for w in words}
         whole = sum(weights.values())
         for index, (retro, doc, heading) in enumerate(zip(retros, docs, headings)):
             shared = {word for word in words if word in doc}
-            if shared <= EVERYDAY_STEMS:
+            if shared <= everyday:
                 continue
             covered = sum(weights[word] * (1.0 if word in heading else BODY_CREDIT) for word in shared)
             if index not in best or covered / whole > best[index].strength:

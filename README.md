@@ -133,8 +133,14 @@ not repeated.
 - A retro is offered if it shares at least one topic word with your prompt and covers at least 20%
   of it, or of the best part of a long prompt. A long task is matched in parts of about 16 words,
   so one relevant paragraph is enough.
+- A short follow-up later in a session (25 words or fewer) needs 50%. It usually goes on with a
+  task Claude already has, such as "now try it on the phone layout". The first prompt the hook
+  searches in a session keeps the 20% rule, and so does a pasted error. If the hook can't tell
+  whether a prompt is the first, it treats it as the first.
 - Everyday words such as "fix", "build" and "start" are not topic words, so "please fix it" brings in
-  nothing. Neither are file endings such as ".md".
+  nothing. Neither are file endings such as ".md". Once you have 20 retros, a word found in 30% or
+  more of them counts as an everyday word too: in a repo where most sessions use a worktree,
+  "worktree" says nothing about the task.
 - Filler words such as "the" and "please" are ignored, and so are single letters, stack-trace
   lines and the words "claude" and "code", which nearly every retro of a Claude Code session
   contains.
