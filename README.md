@@ -137,7 +137,8 @@ long conversation, a lesson briefed earlier is not repeated.
   share words with your prompt go first, each one whole, with the path of the full retro.
 - A retro must have enough in common with your prompt: three topic words, or two if one is in
   its title or tags. Everyday words such as "fix", "build" and "start" don't count as topic
-  words, so "please fix it" brings in nothing.
+  words, so "please fix it" brings in nothing. Neither do file endings such as ".md", nor the verb a
+  title starts with.
 - It must also cover at least 40% of the prompt, or of the best part of a long prompt. A long
   task is matched in parts of about 16 words, so one relevant paragraph is enough.
 - Filler words such as "the" and "please" are ignored, and so are single letters, stack-trace

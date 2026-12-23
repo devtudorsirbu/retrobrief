@@ -99,6 +99,21 @@ class MatchPromptTest(unittest.TestCase):
     def test_two_topic_words_from_the_body_are_not_enough(self):
         self.assertFalse(match_prompt("which token header", self.folder)[0].enough_in_common)
 
+    def _enough(self, prompt: str) -> bool:
+        body = "The port is listed in SETUP.md. Work in a worktree. Check the token header."
+        write_retro(_retro("k1", "Add login reminders", ("auth",), body), self.folder)
+        return any(m.enough_in_common for m in match_prompt(prompt, self.folder) if m.retro.session_id == "k1")
+
+    def test_file_endings_are_not_something_in_common(self):
+        self.assertFalse(self._enough("Read docs/INSTALL.md, STYLE.md and CHANGES.md first"))
+
+    def test_one_word_typed_in_several_names_counts_once(self):
+        self.assertFalse(self._enough("compare worktree-one, worktree-two and worktree-three"))
+
+    def test_the_first_verb_of_a_title_is_not_something_in_common(self):
+        self.assertFalse(self._enough("add a token header"))
+        self.assertTrue(self._enough("port reminders in the header"))
+
     def test_a_long_prompt_is_split_and_a_huge_one_is_capped(self):
         self.assertEqual(len(prompt_parts("fix the login test")), 1)
         self.assertGreater(len(prompt_parts(". ".join(f"alpha{n} beta{n} gamma{n}" for n in range(20)))), 1)

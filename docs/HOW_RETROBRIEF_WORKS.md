@@ -165,7 +165,8 @@ different question: "is this retro about the same thing at all?" For that, `matc
 
 - **Enough in common.** A shared topic word counts 1, and any shared word in the retro's title
   or tags 0.5 on top. The total must reach 2.5: three topic words, or two if one is in the
-  title. **Everyday words** ("fix", "build", "start") are not topic words.
+  title. **Everyday words** ("fix", "build", "start") are not topic words. The verb a title
+  starts with ("Add", "Fix") and file endings (".md") don't count, and a repeated word counts once.
 - **Strength.** How much of the prompt the retro covers, from 0 to 1. Rare words count more,
   everyday words half, and words found only in the retro's body 0.7 of a title word.
 
@@ -498,6 +499,15 @@ the tuning. This is that second project, with a library of one retro at a time:
 Two other ideas were tried and dropped. Learning which words are common from the person's own
 sessions did no better than a fixed list of everyday words. And counting how often a retro uses
 a word, as BM25 does, favoured the project's nouns over the error message a retro quotes once.
+
+**A second round** on the same repo gave 34 briefings instead of 86. Of the two rated, neither
+helped. One had matched on ".md": three file names in the prompt and another one in the retro.
+The other had matched partly on "add", the first word of the retro's title. Neither counts now.
+
+**Tasks handed over from another session are still the weak spot.** They are long and share their
+background with every other task in the project. On a third invented project, where a third of the
+prompts are handovers, 31 briefings were given, one retro at a time, and 10 helped (32%). Without
+the two changes above it was 10 of 35.
 
 **What still goes wrong.** Requests on the same page or data as a retro, but for another
 reason, still match: "sort the reservations table by date" brings in a retro about expiring

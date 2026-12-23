@@ -329,6 +329,10 @@ class OnlyOneRetroTest(unittest.TestCase):
                 "that lists the open questions about invoices, photos and the sidebar.")
         self.assertEqual(self.brief(task), "")
 
+    def test_the_verb_a_title_starts_with_is_not_something_in_common(self):
+        # "add" is in the title, "approval" and "parser" in the body.
+        self.assertEqual(self.brief("add approval to the parser"), "")
+
     def test_a_pasted_error_is_briefed(self):
         error = ("why does this happen\n"
                  "Error: REDIS_URL is not defined, set it before you run `npm run import`\n"

@@ -55,9 +55,10 @@ EVERYDAY_WORDS = frozenset(
 )
 EVERYDAY_WEIGHT = 0.5  # how much an everyday word counts in a prompt, next to 1 for a topic word
 # What a prompt and a retro must have in common to be about the same thing: a topic word counts
-# 1, and any word in the retro's title or tags 0.5 on top. So three topic words are enough, or
-# two if one is in the title, or one in the title next to two everyday words from it ("the login
-# test fails after the merge" for "Fix a login test broken by a merge").
+# 1, and any word in the retro's title or tags 0.5 on top (not the "Add" or "Fix" it starts with).
+# So three topic words are enough, or two if one is in the title, or one in the title next to two
+# everyday words from it ("the login test fails after the merge" for "Fix a login test broken by
+# a merge").
 ENOUGH_IN_COMMON = 2.5
 HEADING_BONUS = 0.5
 BODY_CREDIT = 0.7  # what a prompt word found only in a retro's body is worth, next to 1 for its title and tags
@@ -67,6 +68,11 @@ PART_WORDS = 16
 MAX_PARTS = 40  # for a huge paste, match only this many parts from its start and end
 # Lines of a pasted stack trace name files and libraries, not the problem.
 STACK_FRAME = re.compile(r"^\s*(?:at\s\S.*:\d+|File \".+\", line \d+).*$", re.MULTILINE)
+# "SETUP.md" and "CHANGES.md" have nothing in common.
+FILE_ENDING = re.compile(
+    r"(?<=\w)\.(?:mdx?|txt|json|ya?ml|toml|[jt]sx?|mjs|py|rb|go|rs|sh|html?|s?css|sql|png|jpe?g|svg|csv|log)\b",
+    re.IGNORECASE,
+)
 SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+|\n+")
 MIN_WORD_LENGTH = 2  # single letters, like the "s" in "let's", carry no topic
 NOUNS_IN_ING = frozenset({"building", "listing", "meeting", "setting"})  # not a form of "build", "list"…
@@ -188,7 +194,7 @@ def prompt_parts(prompt: str) -> list[list[frozenset[str]]]:
     parts: list[list[frozenset[str]]] = []
     part: list[frozenset[str]] = []
     words: set[str] = set()
-    for sentence in SENTENCE_END.split(STACK_FRAME.sub("", prompt)):
+    for sentence in SENTENCE_END.split(FILE_ENDING.sub("", STACK_FRAME.sub("", prompt))):
         items = [frozenset(found) for typed in sentence.split() if (found := _words(typed))]
         for start in range(0, len(items), PART_WORDS):  # a very long sentence is cut into pieces
             piece = items[start:start + PART_WORDS]
@@ -202,10 +208,17 @@ def prompt_parts(prompt: str) -> list[list[frozenset[str]]]:
     return parts if len(parts) <= MAX_PARTS else parts[: MAX_PARTS // 2] + parts[-(MAX_PARTS // 2):]
 
 
-def _in_common(item: frozenset[str], doc: Counter, heading: set[str]) -> float:
-    """How much one typed item says that the prompt and the retro are about the same thing."""
-    topic = any(word in doc and word not in EVERYDAY_STEMS for word in item)
-    return (1.0 if topic else 0.0) + (HEADING_BONUS if item & heading else 0.0)
+def _title_words(retro: Retro) -> set[str]:
+    """The words of the title and tags that say what the retro is about: all but a leading "Add" or "Fix"."""
+    first, _, rest = retro.title.partition(" ")
+    starts_with_verb = bool(set(_words(first)) & EVERYDAY_STEMS)
+    return set(_words(f"{rest if starts_with_verb else retro.title} {' '.join(retro.tags)}"))
+
+
+def _shared(items: set[frozenset[str]], words: set[str]) -> int:
+    """How many typed items share a word with words. Items that share the same word count once."""
+    sharing = [found for item in items if (found := item & words)]
+    return min(len(sharing), len(frozenset().union(*sharing)))
 
 
 def match_prompt(prompt: str, folder: Path) -> list[Match]:
@@ -218,6 +231,7 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
     retros = load_retros(folder) if parts else []
     docs = [_document(retro) for retro in retros]
     headings = [set(_heading(retro)) for retro in retros]
+    titles = [_title_words(retro) for retro in retros]
     idf = _rarity({word for part in parts for item in part for word in item}, docs)
     if not idf:
         return []
@@ -234,10 +248,11 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
         average = sum(known) / len(known)
         weights = {w: idf.get(w, average) * (EVERYDAY_WEIGHT if w in EVERYDAY_STEMS else 1.0) for w in words}
         whole = sum(weights.values())
-        for index, (retro, doc, heading) in enumerate(zip(retros, docs, headings)):
+        for index, (retro, doc, heading, title) in enumerate(zip(retros, docs, headings, titles)):
             covered = sum(weights[w] * (1.0 if w in heading else BODY_CREDIT) for w in words if w in doc)
             if covered:
-                common = sum(_in_common(item, doc, heading) for item in items)
+                topics = {w for w in words if w in doc and w not in EVERYDAY_STEMS}
+                common = _shared(items, topics) + HEADING_BONUS * _shared(items, title)
                 match = Match(retro, covered / whole, common >= ENOUGH_IN_COMMON)
                 if index not in best or _rank(match) > _rank(best[index]):
                     best[index] = match
