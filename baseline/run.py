@@ -40,13 +40,14 @@ from retrobrief.cli import DEFAULT_MIN_STEPS, IN_PROGRESS_SECONDS, _session_file
 from retrobrief.hook import MIN_PROMPT_WORDS, MIN_STRENGTH, run_hook  # noqa: E402
 from retrobrief.models import DEFAULT_MODELS, make_model  # noqa: E402
 from retrobrief.retro import make_retro, read_retro, write_retro  # noqa: E402
-from retrobrief.search import match_prompt  # noqa: E402
+from retrobrief.search import SENTENCE_END, match_prompt  # noqa: E402
 from retrobrief.transcript import _events_from_user, load_session  # noqa: E402
 
 NEAR_MISS = 0.25  # below MIN_STRENGTH but above this: worth asking whether the hook missed it
 MAX_BRIEFINGS_TO_RATE, MAX_MISSES_TO_RATE = 20, 8
 PARALLEL_CALLS = 4
 TAIL_BYTES = 256 * 1024
+LONG_PROMPT_CHARS = 220
 TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"([^"]+)"')
 
 
@@ -159,13 +160,15 @@ def replay(sessions: list[Path], retros: Path) -> tuple[int, list[dict], list[di
                     briefings.append({**item, "retro": retro_id, "title": found.retro.title,
                                       "strength": round(found.strength, 3), "cut_short": block.endswith("…"),
                                       "all_tips": all(tip in block for tip in tip_lines(found.retro.body)),
-                                      "shown": block.split("\n", 1)[-1]})
+                                      "matched": matched_part(text, library, retro_id),
+                                      "shown": block.split("\n", 1)[-1].replace(str(library), str(retros))})
             elif results:
                 best = next(iter(results.values()))
                 key = (session_id, best.retro.session_id)
                 if (best.enough_in_common and NEAR_MISS <= best.strength < MIN_STRENGTH and best.retro.session_id not in before
                         and best.strength > misses.get(key, {"strength": 0})["strength"]):
                     misses[key] = {**item, "retro": best.retro.session_id, "title": best.retro.title,
+                                   "matched": matched_part(text, library, best.retro.session_id),
                                    "strength": round(best.strength, 3)}
     briefed = {(b["session"], b["retro"]) for b in briefings}
     near = [m for key, m in misses.items() if key not in briefed]
@@ -175,6 +178,20 @@ def replay(sessions: list[Path], retros: Path) -> tuple[int, list[dict], list[di
 def short(text: str, limit: int = 160) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def matched_part(prompt: str, library: Path, retro_id: str) -> str:
+    """For a long prompt, the two sentences in a row that fit the retro best, so the match can be judged."""
+    if len(prompt) <= LONG_PROMPT_CHARS:
+        return ""
+
+    def strength(text: str) -> float:
+        return next((m.strength for m in match_prompt(text, library) if m.retro.session_id == retro_id and m.enough_in_common), 0)
+
+    sentences = [part for part in SENTENCE_END.split(prompt) if part.strip()][:200]
+    pairs = [" ".join(sentences[i:i + 2]) for i in range(len(sentences))]
+    best = max(pairs, key=strength, default="")
+    return best if best and strength(best) else ""
 
 
 def tip_lines(body: str) -> list[str]:
@@ -202,7 +219,9 @@ def rate(items: list[dict], limit: int, question: str, retros: Path) -> None:
     """
     sample = random.Random(0).sample(items, min(len(items), limit))
     for number, item in enumerate(sample, 1):
-        print(f"\n{number}/{len(sample)}  Prompt: {short(item['prompt'], 220)}")
+        print(f"\n{number}/{len(sample)}  Prompt: {short(item['prompt'], LONG_PROMPT_CHARS)}")
+        if item["matched"]:
+            print(f"     It matched on this part: {short(item['matched'], 450)}")
         print(f"     Retro: {item['title']} (strength {item['strength']})")
         # For a briefing, show exactly what Claude would get, cut short or not.
         print("\n".join("     " + line for line in item["shown"].splitlines()) if "shown" in item else tips(retros, item["retro"]))
