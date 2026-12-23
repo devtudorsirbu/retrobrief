@@ -53,7 +53,7 @@ PROMPTS_TO_ASK_ABOUT, PROMPTS_PER_CALL = 60, 20
 PROMPT_START_CHARS, PROMPT_END_CHARS = 4000, 2000  # of a very long prompt, only these are sent
 PARALLEL_CALLS = 4
 TAIL_BYTES = 256 * 1024
-LONG_PROMPT_CHARS = 220
+LONG_PROMPT_CHARS, PASSAGE_CHARS = 220, 150
 ASK = """Each numbered item below is a separate conversation with a coding agent: the message it \
 received, then the notes it was offered. For each item, decide which notes you would read before \
 you start, if you were that agent. The agent was told:
@@ -232,15 +232,25 @@ def short(text: str, limit: int = 160) -> str:
 
 
 def closest_part(prompt: str, retros: Path, retro_id: str) -> str:
-    """For a long prompt, the two sentences in a row that fit the retro best, so the note can be judged."""
+    """For a long prompt, the passage of whole sentences that fits the retro best, so the note can be judged.
+
+    Each passage is at least PASSAGE_CHARS long: a short heading would always win, and say little.
+    """
     if len(prompt) <= LONG_PROMPT_CHARS:
         return ""
     sentences = [part for part in SENTENCE_END.split(prompt) if part.strip()][:200]
-    pairs = [" ".join(sentences[i:i + 2]) for i in range(len(sentences))]
+    passages = []
+    for start in range(len(sentences)):
+        end = start + 1
+        while end < len(sentences) and len(" ".join(sentences[start:end])) < PASSAGE_CHARS:
+            end += 1
+        passages.append(" ".join(sentences[start:end]))
+    # The last few start too late to be long enough, and only repeat the end of the ones before.
+    passages = [passage for passage in passages if len(passage) >= PASSAGE_CHARS] or passages[:1]
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(retros / f"{retro_id}.md", tmp)
-        strengths = [sum(match.strength for match in match_prompt(pair, Path(tmp))) for pair in pairs]
-    return pairs[strengths.index(max(strengths))] if any(strengths) else ""
+        strengths = [sum(match.strength for match in match_prompt(passage, Path(tmp))) for passage in passages]
+    return passages[strengths.index(max(strengths))] if any(strengths) else ""
 
 
 def lessons(retros: Path, retro_id: str) -> str:
