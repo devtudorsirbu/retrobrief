@@ -11,12 +11,12 @@ Retrobrief works in two steps:
 
 - **Retro, looking back.** It reads a finished Claude Code session and writes a short retro:
   the goal, the outcome, the steps that worked, the dead ends and reusable tips.
-- **Briefing, looking ahead.** When you start similar work, a Claude Code hook gives Claude the
-  matching retros before it begins, so it can skip known dead ends. If nothing matches, it
-  adds nothing.
+- **Briefing, looking ahead.** When you start similar work, a Claude Code hook tells Claude which
+  retros may fit, one line each. Claude reads the ones that do before it begins, so it can skip
+  known dead ends. If nothing matches, the hook adds nothing.
 
-The lessons stay out of `CLAUDE.md`, which Claude loads in every session. Claude gets a
-lesson only when your prompt matches it.
+The lessons stay out of `CLAUDE.md`, which Claude loads in every session. Claude reads a
+lesson only when it fits the task.
 
 Everything stays on your machine, apart from the condensed, redacted session log sent to the
 model you choose when you write a retro.
@@ -43,7 +43,7 @@ without installing.
 retrobrief list                                     # recent sessions; ✓ = has a retro
 retrobrief retro 3f2a9c1e                           # write a retro of one session
 retrobrief retro --new                              # retros for your 5 newest finished sessions
-retrobrief brief "the login test fails after a merge"   # see the briefing Claude would get
+retrobrief brief "the login test fails after a merge"   # see the notes Claude would be offered
 retrobrief search login test                        # search your retros
 retrobrief show 3f2a9c1e                            # print one retro
 ```
@@ -79,23 +79,16 @@ A retro has these sections:
 ## Reusable tips   up to five things to apply next time
 ```
 
-`brief` prints what Claude would receive for a task. It shows only the tips, dead ends and
-outcome, because those change what Claude does next, plus the date of each session, so
-Claude can weigh how current a lesson is:
+`brief` prints what Claude would receive for a task: one line for each retro that may fit, with
+its date and the file to read. Claude opens the file if it fits:
 
 ```text
 $ retrobrief brief "the login test fails with 401 after I merged main"
-Retrobrief briefing: lessons from similar past sessions. Use them if they apply; ignore them if not.
-
-### Fix a login test broken by a merge (session 3f2a9c1e, 2026-12-01)
-Reusable tips:
-- When a test flips to 401 right after a merge, diff the auth headers before touching tokens.
-Dead ends:
-- Regenerating the test token did nothing: the token was fine, the header name was wrong.
-Outcome: Worked. The merge renamed the auth token header, so the API answered 401.
+Retrobrief: notes from past sessions that may fit this task. Each file holds one session's dead ends and tips. (…)
+- "Fix a login test broken by a merge" (2026-12-01): Fix the login test that started failing after merging main. Tags: testing, auth, merge. File: /Users/you/.retrobrief/retros/3f2a9c1e-77b0-4c1d-9e52-0d6a1b8f4e21.md
 
 $ retrobrief brief "write a haiku about autumn"
-No retro matches this task well enough to brief on.
+No retro matches this task.
 ```
 
 ## Options
@@ -117,30 +110,31 @@ No retro matches this task well enough to brief on.
 |---|---|---|
 | `RETROBRIEF_HOME` | `~/.retrobrief/retros` | where retros are saved |
 | `RETROBRIEF_SESSIONS_DIR` | `~/.claude/projects` | where Claude Code keeps session transcripts |
-| `RETROBRIEF_STATE_DIR` | `~/.retrobrief/briefed` | which retros each session was already briefed with |
+| `RETROBRIEF_STATE_DIR` | `~/.retrobrief/briefed` | which retros each session was already offered |
 | `GLM_API_KEY` | (none) | key for `--provider glm` |
 
 ## Automatic briefings (Claude Code hook)
 
 `retrobrief hook` is a Claude Code `UserPromptSubmit` hook. Each time you send a prompt, it
-searches your retros locally (about 0.1 s, no model call). If one matches well, it adds the
-same briefing that `brief` prints to Claude's context before Claude starts. If nothing
-matches well, it adds nothing.
+searches your retros locally (about 0.1 s, no model call) and offers Claude up to 3 that may
+fit, one line each. Claude reads the file of any that fits before it starts. If nothing matches,
+the hook adds nothing.
 
-**Each retro is briefed at most once per session.** If you send ten prompts about the same
-bug, Claude gets that lesson with the first one only, so it costs tokens once. A later
-prompt can still bring in a different retro. The hook keeps a small file per session in
-`~/.retrobrief/briefed` and deletes files older than 30 days. After Claude Code compacts a
-long conversation, a lesson briefed earlier is not repeated.
+**Why offers, not whole notes?** Two tasks in one project share most of their words, so word
+matching often picks a note about something else. Claude knows what your task is about, so it
+chooses better, and a note that doesn't fit costs one line instead of a page.
+[The study guide](docs/HOW_RETROBRIEF_WORKS.md#offers-instead-of-notes) has the measurements.
 
-- At most 2 retros and 1,500 characters per briefing. If a retro doesn't fit, the lessons that
-  share words with your prompt go first, each one whole, with the path of the full retro.
-- A retro must have enough in common with your prompt: three topic words, or two if one is in
-  its title or tags. Everyday words such as "fix", "build" and "start" don't count as topic
-  words, so "please fix it" brings in nothing. Neither do file endings such as ".md", nor the verb a
-  title starts with.
-- It must also cover at least 40% of the prompt, or of the best part of a long prompt. A long
-  task is matched in parts of about 16 words, so one relevant paragraph is enough.
+**Each retro is offered at most once per session,** and Claude is told that the list holds for
+later tasks too. The hook keeps a small file per session in `~/.retrobrief/briefed` and deletes
+files older than 30 days. After Claude Code compacts a long conversation, an earlier offer is
+not repeated.
+
+- A retro is offered if it shares at least one topic word with your prompt and covers at least 20%
+  of it, or of the best part of a long prompt. A long task is matched in parts of about 16 words,
+  so one relevant paragraph is enough.
+- Everyday words such as "fix", "build" and "start" are not topic words, so "please fix it" brings in
+  nothing. Neither are file endings such as ".md".
 - Filler words such as "the" and "please" are ignored, and so are single letters, stack-trace
   lines and the words "claude" and "code", which nearly every retro of a Claude Code session
   contains.
@@ -150,10 +144,13 @@ long conversation, a lesson briefed earlier is not repeated.
 
 ### Turn it on for all your projects
 
-Add this to `~/.claude/settings.json`, merging it with any hooks you already have:
+Add this to `~/.claude/settings.json`, merging it with any hooks and permissions you already have:
 
 ```json
 {
+  "permissions": {
+    "allow": ["Read(~/.retrobrief/retros/**)"]
+  },
   "hooks": {
     "UserPromptSubmit": [
       { "hooks": [ { "type": "command", "command": "$HOME/.local/bin/retrobrief hook", "timeout": 10 } ] }
@@ -162,9 +159,13 @@ Add this to `~/.claude/settings.json`, merging it with any hooks you already hav
 }
 ```
 
+**The permission lets Claude read your retros, and only those, without asking.** Without it, Claude
+Code asks you before Claude opens a retro, because the folder is outside your project. In
+headless runs (`claude -p`) it refuses.
+
 Use the path that `command -v retrobrief` prints, if it differs. A full path works even when
 Claude Code was started from an app whose `PATH` doesn't include `~/.local/bin`. To turn it
-off, remove that entry.
+off, remove both entries.
 
 ### Or for one project
 
@@ -174,6 +175,8 @@ separate, set `RETROBRIEF_HOME` in the command:
 ```json
 "command": "RETROBRIEF_HOME=\"$CLAUDE_PROJECT_DIR/.retrobrief/retros\" $HOME/.local/bin/retrobrief hook"
 ```
+
+Those retros are inside the project, so Claude needs no extra permission to read them.
 
 This repository does that for itself in `.claude/settings.json`, running from the clone with
 `python3 -m retrobrief hook`. Claude Code asks you to trust a folder before it runs that
@@ -187,8 +190,8 @@ through `claude -p` (or the GLM API), and briefs Claude through Claude Code's
 `UserPromptSubmit` hook.
 
 The retros themselves are plain Markdown files, and `brief` prints plain text. So you can use
-them with any agent: run `retrobrief brief "<task>"` and paste the briefing into Cursor,
-Codex, Gemini CLI or anything else. Some other agents now have prompt hooks of their own, so
+them with any agent: run `retrobrief brief "<task>"` and paste the result into Cursor, Codex,
+Gemini CLI or anything else that can read files, or paste a whole retro from `retrobrief show`. Some other agents now have prompt hooks of their own, so
 adapters for their session files and hooks are possible. Contributions are welcome.
 
 ## How it works
@@ -206,7 +209,7 @@ adapters for their session files and hooks are possible. Contributions are welco
    as Markdown with a small header (session id, title, project, date, tags).
 5. **Search** (`retrobrief/search.py`): rank retros with BM25, with title and tag matches
    weighted above the body. Forms of one word ("fail", "fails", "failed", "failing") count
-   as the same word. The hook uses a stricter match, described
+   as the same word. The hook matches your prompts in its own way, described
    [above](#automatic-briefings-claude-code-hook).
 
 With the default provider, Retrobrief runs `claude -p` with no tools and no session saving, so
@@ -231,10 +234,11 @@ installed `retrobrief` command works.
 
 ## How well does it work on your repo?
 
-`baseline/run.py` replays the prompts you typed in one repo through the hook, in time order,
-and asks whether each briefing would have helped. Run it from inside that repo, from a clone of
-this one: `python3 /path/to/retrobrief/baseline/run.py`. It asks before making any model calls
-and keeps its results in `~/.retrobrief/baseline/`, so you can compare versions.
+`baseline/run.py` replays the prompts you typed in one repo through the hook, in time order. It
+asks Claude which of the offered notes it would read, then asks you whether those would have
+helped. Run it from inside that repo, from a clone of this one:
+`python3 /path/to/retrobrief/baseline/run.py`. It asks before making any model calls and keeps
+its results in `~/.retrobrief/baseline/`, so you can compare versions.
 
 ## Background
 

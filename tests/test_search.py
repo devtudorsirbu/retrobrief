@@ -88,31 +88,23 @@ class MatchPromptTest(unittest.TestCase):
 
     setUp, tearDown = SearchTest.setUp, SearchTest.tearDown
 
-    def test_search_still_finds_everyday_words_but_a_prompt_needs_more(self):
+    def matched(self, prompt: str) -> list[str]:
+        return [m.retro.session_id for m in match_prompt(prompt, self.folder)]
+
+    def test_search_finds_everyday_words_but_a_prompt_needs_a_topic_word(self):
         self.assertEqual([r.retro.session_id for r in search("fix", self.folder)], ["a1"])
-        self.assertFalse(any(r.enough_in_common for r in match_prompt("fix it", self.folder)))
-
-    def test_two_topic_words_are_enough_when_one_is_in_the_title(self):
-        best = match_prompt("the login header is wrong", self.folder)[0]
-        self.assertEqual((best.retro.session_id, best.enough_in_common), ("a1", True))
-
-    def test_two_topic_words_from_the_body_are_not_enough(self):
-        self.assertFalse(match_prompt("which token header", self.folder)[0].enough_in_common)
-
-    def _enough(self, prompt: str) -> bool:
-        body = "The port is listed in SETUP.md. Work in a worktree. Check the token header."
-        write_retro(_retro("k1", "Add login reminders", ("auth",), body), self.folder)
-        return any(m.enough_in_common for m in match_prompt(prompt, self.folder) if m.retro.session_id == "k1")
+        self.assertEqual(self.matched("fix it"), [])
+        self.assertEqual(self.matched("fix the login"), ["a1", "c3"])
 
     def test_file_endings_are_not_something_in_common(self):
-        self.assertFalse(self._enough("Read docs/INSTALL.md, STYLE.md and CHANGES.md first"))
+        write_retro(_retro("k1", "Add reminders", (), "The port is listed in SETUP.md."), self.folder)
+        self.assertEqual(self.matched("Read docs/INSTALL.md, STYLE.md and CHANGES.md first"), [])
 
-    def test_one_word_typed_in_several_names_counts_once(self):
-        self.assertFalse(self._enough("compare worktree-one, worktree-two and worktree-three"))
-
-    def test_the_first_verb_of_a_title_is_not_something_in_common(self):
-        self.assertFalse(self._enough("add a token header"))
-        self.assertTrue(self._enough("port reminders in the header"))
+    def test_a_retro_that_covers_more_of_the_prompt_is_stronger(self):
+        both, one = match_prompt("login header", self.folder)
+        self.assertEqual((both.retro.session_id, one.retro.session_id), ("a1", "c3"))
+        self.assertGreater(both.strength, one.strength)
+        self.assertLessEqual(both.strength, 1)
 
     def test_a_long_prompt_is_split_and_a_huge_one_is_capped(self):
         self.assertEqual(len(prompt_parts("fix the login test")), 1)

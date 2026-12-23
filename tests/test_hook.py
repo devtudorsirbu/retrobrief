@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-from retrobrief.hook import CHILD_ENV, MAX_CONTEXT_CHARS, run_hook
+from retrobrief.hook import CHILD_ENV, MAX_GOAL_CHARS, MAX_OFFERS, run_hook
 from retrobrief.retro import Retro, write_retro
 
 BODY = """## Goal
@@ -55,16 +55,17 @@ class HookTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_injects_the_matching_retro(self):
+    def test_offers_the_matching_retro_in_one_line(self):
         out = json.loads(run_hook(_payload("the side menu on the progress page still uses the old settings style"),
                                   self.folder, {}))
         context = out["hookSpecificOutput"]["additionalContext"]
         self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
-        self.assertIn("Restyle a side menu", context)
-        self.assertIn("Edited on main", context)
-        self.assertIn("Reuse the newer page", context)
-        self.assertNotIn("Found the menu component", context)  # steps are left out to stay short
-        self.assertNotIn("printer", context)
+        offers = [line for line in context.splitlines() if line.startswith("- ")]
+        self.assertEqual(len(offers), 1)
+        self.assertIn('"Restyle a side menu to match the settings pages"', offers[0])
+        self.assertIn("Restyle the old side menu to match the Settings pages.", offers[0])  # the goal
+        self.assertIn("Tags: ui, nextjs.", offers[0])
+        self.assertNotIn("Reuse the newer page", context)  # the lessons stay in the file
 
     def test_says_nothing_when_nothing_matches_well(self):
         self.assertEqual(run_hook(_payload("write a haiku about autumn leaves"), self.folder, {}), "")
@@ -77,23 +78,30 @@ class HookTest(unittest.TestCase):
         prompt = _payload("the side menu on the progress page still uses the old settings style")
         self.assertEqual(run_hook(prompt, self.folder, {CHILD_ENV: "1"}), "")
 
-    def test_caps_the_injected_text(self):
-        long_body = BODY.replace("- Reuse", "- Reuse " + "very long tip " * 400)
-        write_retro(Retro("a1", "Restyle a side menu to match the settings pages", "~/p", "", ("ui",),
-                                long_body), self.folder)
-        out = json.loads(run_hook(_payload("restyle the side menu to match the settings pages"), self.folder, {}))
-        self.assertLessEqual(len(out["hookSpecificOutput"]["additionalContext"]), MAX_CONTEXT_CHARS)
+    def test_the_offered_file_is_a_full_path_to_the_retro(self):
+        context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
+        path = Path(context.rsplit("File: ", 1)[1])
+        self.assertTrue(path.is_absolute())
+        self.assertIn("Reuse the newer page", path.read_text(encoding="utf-8"))
+
+    def test_a_long_goal_is_cut_between_words(self):
+        body = BODY.replace("Restyle the old side menu", "Restyle the old side menu " + "and\nthe drawer " * 100)
+        write_retro(Retro("a1", "Restyle a side menu", "~/p", "", ("ui",), body), self.folder)
+        context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
+        offer = context.splitlines()[1]
+        goal = offer.split(": ", 1)[1].split(" Tags: ")[0]
+        self.assertLessEqual(len(goal), MAX_GOAL_CHARS + 1)
+        self.assertRegex(goal, r"(and|the|drawer)…$")
+
+    def test_a_retro_without_a_goal_is_offered_by_its_title(self):
+        write_retro(Retro("a1", "Restyle a side menu", "~/p", "", (), "Old settings style, reused."), self.folder)
+        context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn('- "Restyle a side menu" File: ', context)
 
     def test_shows_when_the_retro_was_written(self):
-        dated = Retro("a1", "Restyle a side menu to match the settings pages", "~/p", "2026-03-04T10:00:00.000Z",
-                      ("ui",), BODY)
-        write_retro(dated, self.folder)
+        write_retro(Retro("a1", "Restyle a side menu", "~/p", "2026-03-04T10:00:00.000Z", ("ui",), BODY), self.folder)
         context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("### Restyle a side menu to match the settings pages (session a1, 2026-03-04)", context)
-
-    def test_leaves_the_date_out_when_unknown(self):
-        context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("### Restyle a side menu to match the settings pages (session a1)\n", context)
+        self.assertIn('"Restyle a side menu" (2026-03-04): ', context)
 
     def test_ignores_bad_input(self):
         self.assertEqual(run_hook("not json", self.folder, {}), "")
@@ -106,15 +114,6 @@ class HookTest(unittest.TestCase):
         write_retro(Retro("c3", "Rotate the team's on-call schedule", "~/p", "", ("ops",), filler), self.folder)
         prompt = ("great. please make an explanation file for me to study and understand "
                   "what you build from the idea of the project")
-        self.assertEqual(run_hook(_payload(prompt), self.folder, {}), "")
-
-    def test_ignores_long_chatty_prompts_with_a_few_stray_overlaps(self):
-        # A long message about something else picks up stray topic words ("side", "old", "main",
-        # "match", "settings") and used to add up past the old fixed score floor.
-        prompt = ("So did you finish the weekend project and how do I check it is working? Leave the side "
-                  "ideas from that invitation for another time, the old main plan stands; let me know if the "
-                  "first task is done, whether the results match, if I need to change any settings, "
-                  "or if we got everything done in the time window.")
         self.assertEqual(run_hook(_payload(prompt), self.folder, {}), "")
 
     def test_still_injects_for_long_prompts_on_topic(self):
@@ -208,7 +207,7 @@ def _context(output: str) -> str:
     return json.loads(output)["hookSpecificOutput"]["additionalContext"] if output else ""
 
 
-class BriefOncePerSessionTest(unittest.TestCase):
+class OfferOncePerSessionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -222,15 +221,15 @@ class BriefOncePerSessionTest(unittest.TestCase):
     def hook(self, prompt: str, session_id: str | None = "sess-1") -> str:
         return run_hook(_session_payload(prompt, session_id), self.folder, {}, self.state)
 
-    def test_briefs_a_retro_only_once_per_session(self):
+    def test_offers_a_retro_only_once_per_session(self):
         self.assertIn("Restyle a side menu", _context(self.hook(MENU_PROMPT)))
         self.assertEqual(self.hook(MENU_PROMPT), "")
 
-    def test_a_new_session_is_briefed_again(self):
+    def test_a_new_session_is_offered_it_again(self):
         self.hook(MENU_PROMPT, "sess-1")
         self.assertIn("Restyle a side menu", _context(self.hook(MENU_PROMPT, "sess-2")))
 
-    def test_adds_only_retros_not_briefed_yet(self):
+    def test_adds_only_retros_not_offered_yet(self):
         first = _context(self.hook(MENU_PROMPT))
         write_retro(Retro("c3", "Add icons to the side menu", "~/p", "", ("ui", "icons"), ICONS_BODY), self.folder)
         second = _context(self.hook("add icons to the side menu items, like the settings pages and their old style"))
@@ -283,7 +282,7 @@ Worked. Batch B1 shipped with a Redis queue and a preview page. Batches B2 and B
 
 
 class OnlyOneRetroTest(unittest.TestCase):
-    """A new user's library holds one long retro. It must not match everything they type."""
+    """A new user's library holds one long retro. It must not be offered for everything they type."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -294,94 +293,46 @@ class OnlyOneRetroTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def brief(self, prompt: str) -> str:
-        return _context(run_hook(_payload(prompt), self.folder, {}))
+    def offered(self, prompt: str) -> bool:
+        return "Add nightly supplier price imports" in _context(run_hook(_payload(prompt), self.folder, {}))
 
     def test_short_replies_get_nothing(self):
         for prompt in ("please fix it", "make a new build", "ok commit that", "check it first then deploy",
                        "run the tests again please", "now run all the tests"):
             with self.subTest(prompt=prompt):
-                self.assertEqual(self.brief(prompt), "")
-
-    def test_a_hyphenated_name_counts_as_one_word(self):
-        self.assertEqual(self.brief("show the plan of batch-b2 please"), "")
+                self.assertFalse(self.offered(prompt))
 
     def test_another_task_in_the_same_project_gets_nothing(self):
-        self.assertEqual(self.brief("the customer list page is slow, can you make it load faster?"), "")
+        self.assertFalse(self.offered("the customer list page is slow, can you make it load faster?"))
 
-    def test_the_same_task_is_briefed(self):
-        self.assertIn("Add nightly supplier price imports", self.brief("add a new nightly import that reads supplier prices"))
+    def test_the_same_task_is_offered_it(self):
+        self.assertTrue(self.offered("add a new nightly import that reads supplier prices"))
 
     def test_a_long_task_is_judged_on_its_best_part(self):
-        task = ("Some background first. The shop has a public site, an admin area and a phone "
-                "app. Keep the colours and the fonts as they are for now. The owner wants the "
-                "invoices grouped by month, a cleaner sidebar and larger photos in the gallery. "
-                "Then run the nightly import of supplier prices on a laptop, with no Redis queue there. "
-                "Finish with screenshots of the gallery at phone and laptop width, and write a summary for the owner "
-                "that lists the open questions about invoices, photos and the sidebar.")
-        self.assertIn("Add nightly supplier price imports", self.brief(task))
+        about_something_else = (
+            "Some background first. The shop has a public site, an admin area and a phone "
+            "app. Keep the colours and the fonts as they are for now. The owner wants the "
+            "invoices grouped by month, a cleaner sidebar and larger photos in the gallery. {}"
+            "Finish with screenshots of the gallery at phone and laptop width, and write a summary for the owner "
+            "that lists the open questions about invoices, photos and the sidebar.")
+        self.assertFalse(self.offered(about_something_else.format("")))
+        self.assertTrue(self.offered(about_something_else.format(
+            "Then run the nightly import of supplier prices on a laptop, with no Redis queue there. ")))
 
-    def test_a_long_task_about_something_else_gets_nothing(self):
-        task = ("Some background first. The shop has a public site, an admin area and a phone "
-                "app. Keep the colours and the fonts as they are for now. The owner wants the "
-                "invoices grouped by month, a cleaner sidebar and larger photos in the gallery. "
-                "Finish with screenshots of the gallery at phone and laptop width, and write a summary for the owner "
-                "that lists the open questions about invoices, photos and the sidebar.")
-        self.assertEqual(self.brief(task), "")
-
-    def test_the_verb_a_title_starts_with_is_not_something_in_common(self):
-        # "add" is in the title, "approval" and "parser" in the body.
-        self.assertEqual(self.brief("add approval to the parser"), "")
-
-    def test_a_pasted_error_is_briefed(self):
+    def test_a_pasted_error_is_offered_it(self):
         error = ("why does this happen\n"
                  "Error: REDIS_URL is not defined, set it before you run `npm run import`\n"
                  + "\n".join(f"    at step{n} (node_modules/lib{n}/dist/bundle{n}.js:{n}:13)" for n in range(30)))
-        self.assertIn("Add nightly supplier price imports", self.brief(error))
+        self.assertTrue(self.offered(error))
 
 
-class BriefingTextTest(unittest.TestCase):
-    """The briefing fits its limit with whole lessons, the most useful ones first."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.folder = Path(self.tmp.name)
-        for session_id, title in (("prices1", "Add nightly supplier price imports"), ("prices2", "Add price imports for new suppliers")):
-            write_retro(Retro(session_id, title, "~/p", "2026-10-13", ("imports", "redis"), IMPORT_BODY), self.folder)
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def brief(self, prompt: str) -> str:
-        return _context(run_hook(_payload(prompt), self.folder, {}))
-
-    def test_tips_come_before_dead_ends(self):
-        context = self.brief("add nightly supplier price imports")
-        self.assertLess(context.index("Reusable tips:"), context.index("Dead ends:"))
-
-    def test_lessons_are_never_cut_in_the_middle(self):
-        context = self.brief("add nightly supplier price imports")
-        lessons = {line for line in IMPORT_BODY.splitlines() if line.startswith("- ")}
-        shown = [line for line in context.splitlines() if line.startswith("- ")]
-        self.assertTrue(shown)
-        self.assertLessEqual(set(shown), lessons)
-        self.assertLessEqual(len(context), MAX_CONTEXT_CHARS)
-
-    def test_lessons_about_the_prompt_win_when_room_is_short(self):
-        context = self.brief("npm run import says REDIS_URL is not defined for the supplier price imports")
-        self.assertEqual(context.count("REDIS_URL is not defined"), 2)  # a dead end, kept in both retros
-
-    def test_says_where_the_rest_is(self):
-        longer = IMPORT_BODY.replace("## Reusable", "- Another thing that did not work at all.\n" * 9 + "\n## Reusable")
-        write_retro(Retro("prices1", "Add nightly supplier price imports", "~/p", "", ("imports",), longer), self.folder)
-        self.assertIn(str(self.folder / "prices1.md"), self.brief("add nightly supplier price imports"))
-
-    def test_a_retro_that_fits_has_no_pointer(self):
+class ManyMatchesTest(unittest.TestCase):
+    def test_offers_only_the_best_few(self):
         with tempfile.TemporaryDirectory() as tmp:
-            write_retro(Retro("m1", "Restyle a side menu to match the settings pages", "~/p", "", ("ui",), BODY), Path(tmp))
-            context = _context(run_hook(_payload(MENU_PROMPT), Path(tmp), {}))
-        self.assertIn("Worked after reusing the shared list component.", context)
-        self.assertNotIn("m1.md", context)
+            for n in range(MAX_OFFERS + 3):
+                write_retro(Retro(f"r{n}", f"Add nightly supplier price imports, part {n}", "~/p", "", ("imports",), IMPORT_BODY), Path(tmp))
+            offers = _context(run_hook(_payload("add nightly supplier price imports"), Path(tmp), {})).splitlines()[1:]
+        self.assertEqual(len(offers), MAX_OFFERS)
 
 
 if __name__ == "__main__":

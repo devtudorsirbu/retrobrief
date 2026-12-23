@@ -108,7 +108,7 @@ class CliTest(CliCase):
         code, out, _ = self.run_cli("brief", "the", "login", "test", "fails", "again", "after", "a", "merge")
         self.assertEqual(code, 0)
         self.assertIn("Fix a login test broken by a merge", out)
-        self.assertIn("Reusable tips", out)
+        self.assertIn("File: ", out)
         self.assertNotIn("additionalContext", out)  # plain text for people, not hook JSON
 
     def test_brief_says_so_when_nothing_matches(self):
@@ -117,7 +117,7 @@ class CliTest(CliCase):
         write_unrelated_retros(self.retros)
         code, out, _ = self.run_cli("brief", "write a haiku about autumn leaves")
         self.assertEqual(code, 0)
-        self.assertIn("No retro matches this task well enough", out)
+        self.assertIn("No retro matches this task.", out)
 
     def test_hook_command_prints_context_for_a_matching_prompt(self):
         import json
@@ -131,7 +131,7 @@ class CliTest(CliCase):
         self.assertEqual(code, 0)
         self.assertIn("additionalContext", out.getvalue())
 
-    def test_hook_command_briefs_each_retro_once_per_session(self):
+    def test_hook_command_offers_each_retro_once_per_session(self):
         import json
         from tests.test_hook import write_unrelated_retros
         self.run_cli("retro", "abc")

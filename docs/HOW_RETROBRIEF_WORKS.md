@@ -11,10 +11,10 @@ section titles to jump around.
 Retrobrief reads your past Claude Code sessions and writes each one up as a short
 **retro**. A retro has five sections: the goal, the outcome, the steps that
 worked, the dead ends, and reusable tips. Before similar work, Retrobrief gives
-Claude a **briefing**: the outcome, dead ends and tips of the best-matching retros. A
+Claude a **briefing**: one line for each retro that may fit, with the file to read. A
 Claude Code **hook** does this automatically each time you send a prompt, and
-`retrobrief brief "<task>"` shows you the same briefing. So Claude starts each task
-with the lessons of earlier sessions, and can skip the dead ends.
+`retrobrief brief "<task>"` shows you the same briefing. Claude reads the retros that fit,
+so it starts with the lessons of earlier sessions and can skip the dead ends.
 
 ---
 
@@ -26,11 +26,11 @@ Retrobrief does both for a coding agent:
 
 - **Retro, looking back.** `retrobrief retro <session>` writes up a finished session: the
   goal, what worked, the dead ends and tips for next time.
-- **Briefing, looking ahead.** Before similar work, the hook gives Claude the matching
+- **Briefing, looking ahead.** Before similar work, the hook points Claude to the matching
   retros, so it can skip the dead ends and go straight to what worked.
 
-The lessons don't go into `CLAUDE.md`, which Claude loads in every session. Claude gets
-them only when a prompt matches, and gets nothing otherwise.
+The lessons don't go into `CLAUDE.md`, which Claude loads in every session. Claude reads
+them only when they fit the task.
 
 Some platforms share agent sessions publicly as playbooks. Retrobrief does it privately:
 
@@ -38,7 +38,7 @@ Some platforms share agent sessions publicly as playbooks. Retrobrief does it pr
 |---|---|
 | Public streams from many agents | Your own Claude Code sessions, on your machine |
 | Playbooks made on someone's servers | Retros written by a model you choose |
-| Playbook given to your agent before a task | A hook briefs Claude with matching retros |
+| Playbook given to your agent before a task | A hook points Claude to matching retros |
 | Sessions are public | Nothing is shared; secrets are removed before the model sees anything |
 
 You don't need to stream anything, because Claude Code already saves every session
@@ -73,10 +73,10 @@ WRITE LOOP  (you run: retrobrief retro <session>, or retro --new for several)
 
 BRIEFING LOOP  (Claude Code runs it every time you send a prompt)
 
-  your prompt ──► hook.py ──► search.py (BM25 over the retros)
+  your prompt ──► hook.py ──► search.py (which retros share the prompt's words?)
                      │
-                     ├─ strong match ─► briefing as "additionalContext" ─► Claude reads it first
-                     └─ no match ─────► prints nothing ─► Claude works as usual
+                     ├─ may fit ──► one line each as "additionalContext" ─► Claude reads the files that fit
+                     └─ no match ─► prints nothing ─► Claude works as usual
 
   `retrobrief brief "<task>"` runs the same steps and prints the briefing as plain text.
 ```
@@ -160,13 +160,11 @@ result doesn't have to be a real word. It only has to be the same for every form
 in retros and prompts alike.
 
 BM25 answers "which retro fits best?", which is what the `search` command needs. The hook has a
-different question: "is this retro about the same thing at all?" For that, `match_prompt()` in
+different question: "could this retro be about the same thing?" For that, `match_prompt()` in
 `search.py` checks two things:
 
-- **Enough in common.** A shared topic word counts 1, and any shared word in the retro's title
-  or tags 0.5 on top. The total must reach 2.5: three topic words, or two if one is in the
-  title. **Everyday words** ("fix", "build", "start") are not topic words. The verb a title
-  starts with ("Add", "Fix") and file endings (".md") don't count, and a repeated word counts once.
+- **A topic word in common.** **Everyday words** ("fix", "build", "start") are not topic words, and
+  file endings (".md") are ignored.
 - **Strength.** How much of the prompt the retro covers, from 0 to 1. Rare words count more,
   everyday words half, and words found only in the retro's body 0.7 of a title word.
 
@@ -269,19 +267,18 @@ have a retro called "Restyle a side menu to match newer settings pages".
    - Does it have fewer than 3 words? Too little to search on, so it's skipped.
 3. `match_prompt()` compares the prompt with each retro (section 4.5). The side-menu retro
    comes first.
-4. `hook.py` keeps at most 2 retros that have enough in common with the prompt and a strength
-   of 0.4 or more (see section 10 on how those values were chosen). From each one it takes only
-   **Reusable tips**, **Dead ends** and **Outcome**, the parts that change what Claude
-   does next, and heads each one with the session's date, so Claude can tell an old
-   lesson from a fresh one. The total is capped at 1,500 characters. When a retro doesn't fit,
-   the lessons that share words with the prompt go first, never cut in the middle, and the
-   last line gives the path of the full retro.
-5. It leaves out any retro this session was already briefed with. It keeps those ids in
+4. `hook.py` keeps at most 3 retros with a strength of 0.2 or more (see section 10 on how that was
+   chosen). For each one it writes **one line**: the title, the session's date, its goal, its tags
+   and the full path of the file. A first paragraph tells Claude to read a file only if that session
+   worked on the same problem or part of the project.
+5. It leaves out any retro this session was already offered. It keeps those ids in
    a small file per session in `~/.retrobrief/briefed`, named after the `session_id`
    (only if the id is plain letters, digits, `-` and `_`, so it can't point outside that
-   folder). Without this, ten prompts about the same bug would bring in the same lesson
+   folder). Without this, ten prompts about the same bug would bring in the same line
    ten times.
-6. It prints the JSON. Claude reads the briefing before it reads your prompt.
+6. It prints the JSON. Claude sees the offers along with your prompt.
+7. If one fits, Claude reads that file, usually as its first step, and starts with its dead ends and
+   tips. If none fits, it carries on.
 
 To see a briefing without Claude, run `retrobrief brief "<your prompt>"`. It uses the same
 `build_context` function and the same thresholds, and prints plain text.
@@ -303,11 +300,11 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 71 | Call the model: `claude -p` (default) or the GLM HTTP API |
-| `retrobrief/search.py` | 248 | Load retros, stem words, rank them with BM25, and match them to prompts |
-| `retrobrief/hook.py` | 152 | The `UserPromptSubmit` hook logic, including once-per-session briefings |
+| `retrobrief/search.py` | 226 | Load retros, stem words, rank them with BM25, and match them to prompts |
+| `retrobrief/hook.py` | 121 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1130 | 116 tests, one file per module; run `python3 -m unittest` |
-| `baseline/run.py` | 326 | Replays your own prompts through the hook and asks if the briefings help |
+| `tests/` | 1092 | 110 tests, one file per module; run `python3 -m unittest` |
+| `baseline/run.py` | 407 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
 | `.github/workflows/tests.yml` | 30 | Runs the tests on Python 3.10 to 3.14 on every push |
@@ -327,9 +324,9 @@ changed after creation, so no function can quietly alter data another one relies
 | Redact before sending, not after | A secret never reaches the model at all | Pattern matching can miss unusual secrets |
 | Keep the start and end of long sessions | Goal at the start, outcome at the end | Lessons from the middle of a very long session can be lost |
 | Model writes, code searches | Writing needs judgment; searching needs speed | Search matches words, not meaning |
-| Hook adds only Tips, Dead ends, Outcome | They change behavior; steps are long | Claude doesn't see the full steps unless it asks |
+| Hook offers one line per retro; Claude reads the file | Claude can tell which note fits, words can't | One extra step for Claude, and a permission to set up |
 | Hook never blocks | A helper should never get in your way | A broken hook fails quietly (only stderr shows it) |
-| Brief each retro once per session | A lesson costs tokens once, not on every prompt | After compaction, an earlier briefing isn't repeated |
+| Offer each retro once per session | An offer costs tokens once, not on every prompt | After compaction, an earlier offer isn't repeated |
 | Project-only hook | Safe trial before going global | Other projects don't benefit yet |
 
 ---
@@ -502,21 +499,50 @@ a word, as BM25 does, favoured the project's nouns over the error message a retr
 
 **A second round** on the same repo gave 34 briefings instead of 86. Of the two rated, neither
 helped. One had matched on ".md": three file names in the prompt and another one in the retro.
-The other had matched partly on "add", the first word of the retro's title. Neither counts now.
+The other had matched partly on "add", the first word of the retro's title. So file endings and
+that first word stopped counting.
 
-**Tasks handed over from another session are still the weak spot.** They are long and share their
+**Tasks handed over from another session stayed the weak spot.** They are long and share their
 background with every other task in the project. On a third invented project, where a third of the
 prompts are handovers, 31 briefings were given, one retro at a time, and 10 helped (32%). Without
 the two changes above it was 10 of 35.
 
-**What still goes wrong.** Requests on the same page or data as a retro, but for another
-reason, still match: "sort the reservations table by date" brings in a retro about expiring
-reservations. Telling those apart takes meaning, not words.
+Requests on the same page or data as a retro, but for another reason, matched too: "sort the
+reservations table by date" brought in a retro about expiring reservations. Telling those apart
+takes meaning, not words.
+
+### Offers instead of notes
+
+Claude does understand meaning, and it is there anyway. So the hook no longer decides which note
+fits. It offers up to three, one line each, and Claude reads the ones that fit. That changes what
+the matching has to do: an offer that doesn't fit costs a line, so the cut-off can be low, and most
+of the stricter scoring above could go. The rule left is one shared topic word and a strength of 0.2.
+
+It was tested with real `claude -p` sessions (Sonnet) in a stand-in project, with the hook on, and
+with prompts from the third invented project, which played no part in choosing the rule or the
+wording:
+
+| | Result |
+|---|---|
+| Right note among the offers | 15 of 15 prompts that needed one |
+| Right note read by Claude | 12 of 12 tried, each time as its first step |
+| Notes read for prompts that needed none | 4, on 10 prompts |
+
+So 12 of the 16 notes read were the right ones. The 4 others were close neighbours, such as the note
+on duplicate pet records for "add a weight field to the pet page".
+
+**What it costs.** Offers show up often, on 33 of 46 prompts there, up to about 1,200
+characters each. A chatty message can bring in a stray one, which the old rule was built to prevent. Reading a
+note is an extra step for Claude, and it needs a permission when the retros are outside the project.
+
+**What is not known yet.** These are invented prompts. In a long real session Claude may skip offers
+more often. `baseline/run.py` measures it on your own prompts, but it asks Claude about many at once,
+and then Claude is choosier: for the same 22 prompts it read no needless note at all.
 
 ### Other limits
 
-- **Word matching only.** "failed" finds "failing", but "sidebar" won't find "side menu".
-  Embeddings (vector search) would fix this, at the cost of a model call or a local model.
+- **Offers still depend on words.** "failed" finds "failing", but "sidebar" won't find "side
+  menu", so Claude never hears of a retro that shares no topic word with the prompt. Embeddings (vector search) would fix this, at the cost of a model call or a local model.
 - **Small library.** The hook only knows the sessions you wrote retros for.
 - **Prompt injection.** Text inside a past session could try to steer the retro
   writer. Tools are off for that call, so the worst case is a misleading retro.
@@ -549,7 +575,7 @@ Do these in order. Each one should take 5 to 15 minutes.
    `test_ignores_prompts_that_share_only_filler_words` in `tests/test_hook.py`. Remove
    "please" from the list and run the tests. Which test fails, and why?
 7. **Read a briefing.** Run `python3 -m retrobrief brief "<a task like one you wrote a retro for>"`,
-   then a task about something else. When does it say "No retro matches"?
+   then a task about something else. When does it say "No retro matches this task"?
 8. **Test the hook by hand.**
    ```bash
    echo '{"prompt":"<a prompt about the session you wrote a retro for>"}' | RETROBRIEF_HOME=.retrobrief/retros python3 -m retrobrief hook
@@ -562,7 +588,8 @@ Do these in order. Each one should take 5 to 15 minutes.
 | Term | Meaning |
 |---|---|
 | **Retro** | A short Markdown write-up of one session: goal, outcome, steps, dead ends, tips |
-| **Briefing** | The outcome, dead ends and tips of the best-matching retros, given to Claude before it starts |
+| **Briefing** | The one-line offers of retros that may fit, given to Claude before it starts |
+| **Offer** | One line on a past session: title, date, goal, tags and the retro's file |
 | **Session / transcript** | One Claude Code conversation, saved as a `.jsonl` file |
 | **Event** | One kept item from a transcript: a prompt, reply, tool call, result or compaction summary |
 | **Digest** | The redacted, shortened text log that goes to the model |

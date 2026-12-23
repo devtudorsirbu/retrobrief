@@ -1,8 +1,8 @@
 """Find retros by the words they share with a query or a prompt.
 
 search() answers a query the person typed: BM25, weighting title and tags above the body.
-match_prompt() decides which retros fit a prompt well enough to brief Claude on, which needs
-more care, because nobody asked for those results.
+match_prompt() finds the retros worth offering for a prompt, which needs more care, because
+nobody asked for those results.
 """
 
 from __future__ import annotations
@@ -33,8 +33,8 @@ STOP_WORDS = frozenset(
     "uses", "used", "wants", "wanted", "needs", "needed", "gets", "getting", "got", "makes", "making", "made",
     "likes", "liked", "tells", "told",
 }
-# Words people type about any task. They still help to rank retros, but they don't show what a
-# prompt is about: "please fix it" used to bring in any retro that contained "fix".
+# Words people type about any task. They still help to rank retros, but a match needs at least one
+# other word: "please fix it" used to bring in any retro that contained "fix".
 EVERYDAY_WORDS = frozenset(
     """able actually add agent ahead already another answer anything app apply approve ask back bad begin best better
     big bit branch break bring bug build call case catch cause change check clean clear close come command commit
@@ -54,13 +54,6 @@ EVERYDAY_WORDS = frozenset(
     week well whole wire wonder word work worry write wrong yeah yep yesterday yet""".split()
 )
 EVERYDAY_WEIGHT = 0.5  # how much an everyday word counts in a prompt, next to 1 for a topic word
-# What a prompt and a retro must have in common to be about the same thing: a topic word counts
-# 1, and any word in the retro's title or tags 0.5 on top (not the "Add" or "Fix" it starts with).
-# So three topic words are enough, or two if one is in the title, or one in the title next to two
-# everyday words from it ("the login test fails after the merge" for "Fix a login test broken by
-# a merge").
-ENOUGH_IN_COMMON = 2.5
-HEADING_BONUS = 0.5
 BODY_CREDIT = 0.7  # what a prompt word found only in a retro's body is worth, next to 1 for its title and tags
 # A long prompt is matched in parts of about this many different words, and its best part counts.
 # As a whole, every sentence about something else would count against a match.
@@ -91,7 +84,6 @@ class Result:
 class Match:
     retro: Retro
     strength: float  # how much of the prompt's best part the retro covers, 0 to 1, rare words counting more
-    enough_in_common: bool  # enough topic words in common to be about the same thing
 
 
 def _undouble(word: str) -> str:
@@ -185,44 +177,25 @@ def search(query: str, folder: Path, limit: int = 5) -> list[Result]:
     return sorted(results, key=lambda r: r.score, reverse=True)[:limit]
 
 
-def prompt_parts(prompt: str) -> list[list[frozenset[str]]]:
-    """Split a prompt into parts of whole sentences, each about PART_WORDS different words long.
-
-    A part is a list of what was typed between spaces, each as its set of search words, so
-    "batch-b2" or a file path is one item, however many words it holds.
-    """
-    parts: list[list[frozenset[str]]] = []
-    part: list[frozenset[str]] = []
-    words: set[str] = set()
+def prompt_parts(prompt: str) -> list[set[str]]:
+    """Split a prompt into parts of whole sentences, each the set of its search words, about PART_WORDS of them."""
+    parts: list[set[str]] = []
+    part: set[str] = set()
     for sentence in SENTENCE_END.split(FILE_ENDING.sub("", STACK_FRAME.sub("", prompt))):
-        items = [frozenset(found) for typed in sentence.split() if (found := _words(typed))]
-        for start in range(0, len(items), PART_WORDS):  # a very long sentence is cut into pieces
-            piece = items[start:start + PART_WORDS]
-            new = frozenset().union(*piece)
-            if part and len(words | new) > PART_WORDS:
+        words = _words(sentence)
+        for start in range(0, len(words), PART_WORDS):  # a very long sentence is cut into pieces
+            piece = set(words[start:start + PART_WORDS])
+            if part and len(part | piece) > PART_WORDS:
                 parts.append(part)
-                part, words = [], set()
-            part, words = part + piece, words | new
+                part = set()
+            part = part | piece
     if part:
         parts.append(part)
     return parts if len(parts) <= MAX_PARTS else parts[: MAX_PARTS // 2] + parts[-(MAX_PARTS // 2):]
 
 
-def _title_words(retro: Retro) -> set[str]:
-    """The words of the title and tags that say what the retro is about: all but a leading "Add" or "Fix"."""
-    first, _, rest = retro.title.partition(" ")
-    starts_with_verb = bool(set(_words(first)) & EVERYDAY_STEMS)
-    return set(_words(f"{rest if starts_with_verb else retro.title} {' '.join(retro.tags)}"))
-
-
-def _shared(items: set[frozenset[str]], words: set[str]) -> int:
-    """How many typed items share a word with words. Items that share the same word count once."""
-    sharing = [found for item in items if (found := item & words)]
-    return min(len(sharing), len(frozenset().union(*sharing)))
-
-
 def match_prompt(prompt: str, folder: Path) -> list[Match]:
-    """Retros that share something with the prompt, best first, each judged on the prompt's best part for it.
+    """Retros that share a topic word with the prompt, best first, each judged on the prompt's best part for it.
 
     How often a retro uses a word is ignored on purpose. It would favour a project's everyday
     nouns, which a retro repeats, over the error message it quotes once.
@@ -231,14 +204,9 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
     retros = load_retros(folder) if parts else []
     docs = [_document(retro) for retro in retros]
     headings = [set(_heading(retro)) for retro in retros]
-    titles = [_title_words(retro) for retro in retros]
-    idf = _rarity({word for part in parts for item in part for word in item}, docs)
-    if not idf:
-        return []
+    idf = _rarity(set().union(*parts), docs)
     best: dict[int, Match] = {}
-    for part in parts:
-        items = set(part)
-        words = frozenset().union(*items)
+    for words in parts:
         known = [idf[word] for word in words if word in idf]
         if not known:
             continue
@@ -248,16 +216,11 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
         average = sum(known) / len(known)
         weights = {w: idf.get(w, average) * (EVERYDAY_WEIGHT if w in EVERYDAY_STEMS else 1.0) for w in words}
         whole = sum(weights.values())
-        for index, (retro, doc, heading, title) in enumerate(zip(retros, docs, headings, titles)):
-            covered = sum(weights[w] * (1.0 if w in heading else BODY_CREDIT) for w in words if w in doc)
-            if covered:
-                topics = {w for w in words if w in doc and w not in EVERYDAY_STEMS}
-                common = _shared(items, topics) + HEADING_BONUS * _shared(items, title)
-                match = Match(retro, covered / whole, common >= ENOUGH_IN_COMMON)
-                if index not in best or _rank(match) > _rank(best[index]):
-                    best[index] = match
-    return sorted(best.values(), key=_rank, reverse=True)
-
-
-def _rank(match: Match) -> tuple[bool, float]:
-    return match.enough_in_common, match.strength
+        for index, (retro, doc, heading) in enumerate(zip(retros, docs, headings)):
+            shared = {word for word in words if word in doc}
+            if shared <= EVERYDAY_STEMS:
+                continue
+            covered = sum(weights[word] * (1.0 if word in heading else BODY_CREDIT) for word in shared)
+            if index not in best or covered / whole > best[index].strength:
+                best[index] = Match(retro, covered / whole)
+    return sorted(best.values(), key=lambda match: match.strength, reverse=True)

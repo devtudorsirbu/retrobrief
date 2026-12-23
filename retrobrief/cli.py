@@ -32,7 +32,7 @@ def retros_dir() -> Path:
 
 
 def briefed_dir() -> Path:
-    """Where the hook remembers which retros each session was already briefed with."""
+    """Where the hook remembers which retros each session was already offered."""
     return Path(os.environ.get("RETROBRIEF_STATE_DIR", Path.home() / ".retrobrief" / "briefed"))
 
 
@@ -176,9 +176,9 @@ def cmd_show(args: argparse.Namespace) -> int:
 
 
 def cmd_brief(args: argparse.Namespace) -> int:
-    """Print the briefing the hook would give Claude for this task."""
+    """Print the notes the hook would offer Claude for this task."""
     briefing = build_context(" ".join(args.task), retros_dir())
-    print(briefing or "No retro matches this task well enough to brief on.")
+    print(briefing or "No retro matches this task.")
     return 0
 
 
@@ -211,7 +211,7 @@ def _parser() -> argparse.ArgumentParser:
     retro.add_argument("--provider", choices=sorted(DEFAULT_MODELS), default="claude")
     retro.add_argument("--model", help="model name (default: sonnet for claude, glm-5.3 for glm)")
     retro.add_argument("--force", action="store_true", help="rewrite an existing retro")
-    brief = sub.add_parser("brief", help="print the briefing Claude would get for a task")
+    brief = sub.add_parser("brief", help="print the notes Claude would be offered for a task")
     brief.add_argument("task", nargs="+", help="the task, as you would type it to Claude")
     find = sub.add_parser("search", help="search your retros")
     find.add_argument("query", nargs="+")

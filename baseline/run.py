@@ -7,7 +7,11 @@ Run it from inside the repo you want to test:
 1. Write retros of the newest finished sessions in that repo (asks first; one model call each).
 2. Replay the prompts you really typed, in time order, through the real hook. Each prompt sees
    only retros of sessions that had already ended, so no retro can match its own session.
-3. Ask you whether each briefing would have helped, then save a report.
+3. Ask Claude which of the offered notes it would read, for a random sample of those prompts
+   (asks first; a few model calls). The answers are kept, so running this again is free. Asked
+   about many prompts at once, Claude is choosier than in a real session, so expect a few more
+   needless reads in real use.
+4. Ask you whether those notes would have helped, then save a report. Your answers are kept too.
 
 The first results are kept as before.json, and later versions of Retrobrief are compared with them.
 It changes neither Retrobrief nor your repo. Everything is saved in
@@ -17,6 +21,7 @@ It changes neither Retrobrief nor your repo. Everything is saved in
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import re
@@ -26,7 +31,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -37,17 +41,30 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from retrobrief.cli import DEFAULT_MIN_STEPS, IN_PROGRESS_SECONDS, _session_files  # noqa: E402
-from retrobrief.hook import MIN_PROMPT_WORDS, MIN_STRENGTH, run_hook  # noqa: E402
+from retrobrief.hook import HEADER, MIN_PROMPT_WORDS, run_hook  # noqa: E402
 from retrobrief.models import DEFAULT_MODELS, make_model  # noqa: E402
+from retrobrief.redact import redact  # noqa: E402
 from retrobrief.retro import make_retro, read_retro, write_retro  # noqa: E402
 from retrobrief.search import SENTENCE_END, match_prompt  # noqa: E402
 from retrobrief.transcript import _events_from_user, load_session  # noqa: E402
 
-NEAR_MISS = 0.25  # below MIN_STRENGTH but above this: worth asking whether the hook missed it
-MAX_BRIEFINGS_TO_RATE, MAX_MISSES_TO_RATE = 20, 8
+MAX_READ_TO_RATE, MAX_SKIPPED_TO_RATE = 15, 8
+PROMPTS_TO_ASK_ABOUT, PROMPTS_PER_CALL = 60, 20
+PROMPT_START_CHARS, PROMPT_END_CHARS = 4000, 2000  # of a very long prompt, only these are sent
 PARALLEL_CALLS = 4
 TAIL_BYTES = 256 * 1024
 LONG_PROMPT_CHARS = 220
+ASK = """Each numbered item below is a separate conversation with a coding agent: the message it \
+received, then the notes it was offered. For each item, decide which notes you would read before \
+you start, if you were that agent. The agent was told:
+
+{rule}
+
+Don't do any of the tasks. Reply with only a JSON object from item number to a list of note \
+letters, leaving out items where you would read none, like {{"2": ["a"], "7": ["b", "c"]}}.
+{items}"""
+# What the same line was called before the hook made offers.
+FORMER_LABELS = {"Helpful notes, of those Claude would read": "Helpful briefings"}
 TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"([^"]+)"')
 
 
@@ -133,11 +150,11 @@ def write_retros(paths: list[Path], folder: Path, assume_yes: bool) -> None:
             print(line, flush=True)
 
 
-def replay(sessions: list[Path], retros: Path) -> tuple[int, list[dict], list[dict]]:
-    """Run every prompt through the hook in time order. Returns (prompts, briefings, near misses)."""
+def replay(sessions: list[Path], retros: Path) -> tuple[int, list[dict]]:
+    """Run every prompt through the hook in time order. Returns the number of prompts, and those with an offer."""
     ready = sorted((ended(p), retros / f"{p.stem}.md") for p in sessions if (retros / f"{p.stem}.md").exists())
     prompts = sorted((stamp, p.stem, text) for p in sessions for stamp, text in typed_prompts(p))
-    count, briefings, misses = 0, [], {}
+    count, offered = 0, []
     with tempfile.TemporaryDirectory() as tmp:
         library, state = Path(tmp) / "retros", Path(tmp) / "briefed"
         library.mkdir()
@@ -147,32 +164,66 @@ def replay(sessions: list[Path], retros: Path) -> tuple[int, list[dict], list[di
             if not any(library.iterdir()):
                 continue
             count += 1
-            seen_file = state / session_id
-            before = seen_file.read_text().split() if seen_file.exists() else []
             output = run_hook(json.dumps({"prompt": text, "session_id": session_id}), library, {}, state)
-            results = {r.retro.session_id: r for r in match_prompt(text, library)}
-            item = {"session": session_id, "time": stamp, "prompt": text}
             if output:
                 context = json.loads(output)["hookSpecificOutput"]["additionalContext"]
-                blocks = re.split(r"\n\n(?=### )", context)[1:]  # one per retro, best first
-                for retro_id, block in zip(seen_file.read_text().split()[len(before):], blocks):
-                    found = results[retro_id]
-                    briefings.append({**item, "retro": retro_id, "title": found.retro.title,
-                                      "strength": round(found.strength, 3), "cut_short": block.endswith("…"),
-                                      "all_tips": all(tip in block for tip in tip_lines(found.retro.body)),
-                                      "matched": matched_part(text, library, retro_id),
-                                      "shown": block.split("\n", 1)[-1].replace(str(library), str(retros))})
-            elif results:
-                best = next(iter(results.values()))
-                key = (session_id, best.retro.session_id)
-                if (best.enough_in_common and NEAR_MISS <= best.strength < MIN_STRENGTH and best.retro.session_id not in before
-                        and best.strength > misses.get(key, {"strength": 0})["strength"]):
-                    misses[key] = {**item, "retro": best.retro.session_id, "title": best.retro.title,
-                                   "matched": matched_part(text, library, best.retro.session_id),
-                                   "strength": round(best.strength, 3)}
-    briefed = {(b["session"], b["retro"]) for b in briefings}
-    near = [m for key, m in misses.items() if key not in briefed]
-    return count, briefings, sorted(near, key=lambda m: -m["strength"])
+                notes = [{"retro": Path(line.rsplit(" File: ", 1)[1]).stem, "line": line.rsplit(" File: ", 1)[0]}
+                         for line in context.splitlines() if line.startswith("- ")]
+                offered.append({"session": session_id, "time": stamp, "prompt": text, "notes": notes, "chars": len(context)})
+    return count, offered
+
+
+def key(item: dict) -> tuple[str, str]:
+    return item["session"], item["time"]
+
+
+def ask_claude(items: list[dict], cache_file: Path, assume_yes: bool) -> None:
+    """Mark each offered note with "read": would Claude read it? Answers are kept in cache_file."""
+    cache = json.loads(cache_file.read_text(encoding="utf-8")) if cache_file.exists() else {}
+    calls = []
+    for start in range(0, len(items), PROMPTS_PER_CALL):
+        batch = items[start:start + PROMPTS_PER_CALL]
+        blocks = []
+        for number, item in enumerate(batch, 1):
+            prompt = item["prompt"]
+            if len(prompt) > PROMPT_START_CHARS + PROMPT_END_CHARS:
+                prompt = f"{prompt[:PROMPT_START_CHARS]}\n[…]\n{prompt[-PROMPT_END_CHARS:]}"
+            notes = "\n".join(f"{chr(97 + i)}. {note['line'][2:]}" for i, note in enumerate(item["notes"]))
+            blocks.append(f"\n### Item {number}\nMessage:\n{redact(prompt)}\n\nOffered notes:\n{notes}")
+        text = ASK.format(rule=HEADER, items="\n".join(blocks))
+        calls.append((batch, text, hashlib.sha256(text.encode()).hexdigest()))
+    todo = {name: text for _, text, name in calls if name not in cache}
+    if not todo:
+        print("Reusing Claude's answers from last time.")
+    else:
+        size = sum(map(len, todo.values())) // 4000
+        print(f"This asks Claude ({DEFAULT_MODELS['claude']}) about {len(items)} of those prompts, picked at random: "
+              f"{len(todo)} model call{'s' if len(todo) != 1 else ''}, about {max(size, 1)},000 tokens of text.")
+        print("It sends those prompts, redacted, through your Claude Code login.")
+        if not assume_yes and input("Continue? [y/N] ").strip().lower() not in ("y", "yes"):
+            sys.exit("Stopped. Nothing was sent.")
+        model = make_model("claude", None)
+        with ThreadPoolExecutor(PARALLEL_CALLS) as pool:
+            for name, answer in zip(todo, pool.map(lambda text: answers(model, text), todo.values())):
+                if answer is not None:
+                    cache[name] = answer
+        cache_file.write_text(json.dumps(cache), encoding="utf-8")
+    for batch, _, name in calls:
+        for number, item in enumerate(batch, 1):
+            for index, note in enumerate(item["notes"]):
+                if name in cache:
+                    note["read"] = chr(97 + index) in cache[name].get(str(number), [])
+
+
+def answers(model, text: str) -> dict | None:
+    """Claude's choices, or None if the call failed or the reply isn't the JSON object asked for."""
+    try:
+        reply = model(text)
+        found = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
+        return {number: [str(letter).lower() for letter in letters] for number, letters in found.items()}
+    except (RuntimeError, OSError, ValueError, AttributeError, TypeError) as error:
+        print(f"  One call failed and is left out: {error}", file=sys.stderr)
+        return None
 
 
 def short(text: str, limit: int = 160) -> str:
@@ -180,51 +231,45 @@ def short(text: str, limit: int = 160) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def matched_part(prompt: str, library: Path, retro_id: str) -> str:
-    """For a long prompt, the two sentences in a row that fit the retro best, so the match can be judged."""
+def closest_part(prompt: str, retros: Path, retro_id: str) -> str:
+    """For a long prompt, the two sentences in a row that fit the retro best, so the note can be judged."""
     if len(prompt) <= LONG_PROMPT_CHARS:
         return ""
-
-    def strength(text: str) -> float:
-        return next((m.strength for m in match_prompt(text, library) if m.retro.session_id == retro_id and m.enough_in_common), 0)
-
     sentences = [part for part in SENTENCE_END.split(prompt) if part.strip()][:200]
     pairs = [" ".join(sentences[i:i + 2]) for i in range(len(sentences))]
-    best = max(pairs, key=strength, default="")
-    return best if best and strength(best) else ""
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copy(retros / f"{retro_id}.md", tmp)
+        strengths = [sum(match.strength for match in match_prompt(pair, Path(tmp))) for pair in pairs]
+    return pairs[strengths.index(max(strengths))] if any(strengths) else ""
 
 
-def tip_lines(body: str) -> list[str]:
-    section = body.split("## Reusable tips", 1)[-1] if "## Reusable tips" in body else ""
-    return [line.strip() for line in section.splitlines() if line.strip().startswith("-")]
-
-
-def tips(retros: Path, retro_id: str) -> str:
-    return "\n".join("     " + short(line) for line in tip_lines(read_retro(retros / f"{retro_id}.md").body))[:700]
-
-
-def still_shown(before: dict, briefings: list[dict]) -> str:
-    """How many briefings rated not helpful last time are still given for the same prompt."""
-    rejected = [b for b in before["briefings"] if b.get("useful") is False]
-    now = {(b["session"], b["time"], b["retro"]) for b in briefings}
-    return f"{sum((b['session'], b['time'], b['retro']) in now for b in rejected)} of {len(rejected)}"
+def lessons(retros: Path, retro_id: str) -> str:
+    """The tips and dead ends of a retro, one short line each."""
+    lines, wanted = [], False
+    for line in read_retro(retros / f"{retro_id}.md").body.splitlines():
+        if line.startswith("## "):
+            wanted = line[3:].strip() in ("Reusable tips", "Dead ends")
+            lines += [f"     {line[3:].strip()}:"] if wanted else []
+        elif wanted and line.lstrip().startswith("-"):
+            lines.append("     " + short(line))
+    return "\n".join(lines)
 
 
 def rate(items: list[dict], limit: int, question: str, retros: Path) -> None:
-    """Ask about a random sample; store "useful": True or False. Skipped items stay unrated.
+    """Ask about a random sample; store "useful": True or False. Skipped items stay unrated, rated ones aren't asked again.
 
     Random order, so the sample is fair even if you stop early. In time order, the first items
     all come from when the library held only a retro or two. The seed keeps the order the same
     on every run.
     """
     sample = random.Random(0).sample(items, min(len(items), limit))
+    sample = [item for item in sample if "useful" not in item]
     for number, item in enumerate(sample, 1):
         print(f"\n{number}/{len(sample)}  Prompt: {short(item['prompt'], LONG_PROMPT_CHARS)}")
-        if item["matched"]:
-            print(f"     It matched on this part: {short(item['matched'], 450)}")
-        print(f"     Retro: {item['title']} (strength {item['strength']})")
-        # For a briefing, show exactly what Claude would get, cut short or not.
-        print("\n".join("     " + line for line in item["shown"].splitlines()) if "shown" in item else tips(retros, item["retro"]))
+        part = closest_part(item["prompt"], retros, item["retro"])
+        if part:
+            print(f"     Closest part: {short(part, 450)}")
+        print(f"     Note: {item['title']}\n{lessons(retros, item['retro'])}")
         answer = input(f"     {question} [y/n, Enter = skip, q = stop] ").strip().lower()
         if answer == "q":
             return
@@ -247,11 +292,6 @@ def hook_ms(retros: Path) -> float:
 def tally(items: list[dict]) -> str:
     rated = [i["useful"] for i in items if "useful" in i]
     return f"{sum(rated)} of {len(rated)} rated" if rated else "not rated"
-
-
-def most_shown(briefings: list[dict]) -> int:
-    """A high share means one broad retro matches too many prompts."""
-    return max(Counter(b["retro"] for b in briefings).values(), default=0)
 
 
 def main() -> None:
@@ -291,43 +331,65 @@ def main() -> None:
     write_retros(long_enough, retros, args.yes)
 
     print("\nStep 2. Replaying your prompts through the hook…")
-    count, briefings, misses = replay(sessions, retros)
+    count, offered = replay(sessions, retros)
     if not count:
         sys.exit("No prompt came after a finished session, so there is nothing to replay. Try --retros 20.")
-    print(f"{count} prompts replayed: {len(briefings)} briefings, {len(misses)} near misses.")
+    print(f"{count} prompts replayed. {len(offered)} of them came with an offer of one to three notes.")
+    if not offered:
+        sys.exit("No prompt came with an offer, so there is nothing to ask about. Try --retros 20.")
+
+    # The same seed picks the same prompts on every run, so Claude's answers can be reused.
+    sample = random.Random(0).sample(offered, min(len(offered), PROMPTS_TO_ASK_ABOUT))
+    rejected = {(b["session"], b["time"], b["retro"]) for b in (before or {}).get("briefings", []) if b.get("useful") is False}
+    again = [i for i in offered if i not in sample and any((*key(i), n["retro"]) in rejected for n in i["notes"])]
+    print("\nStep 3. Which of those notes would Claude read?")
+    ask_claude(sample + again, out / "answers.json", args.yes)
+    titles = {path.stem: read_retro(path).title for path in retros.glob("*.md")}
+    asked = [{**{k: item[k] for k in ("session", "time", "prompt")}, **note, "title": titles[note["retro"]]}
+             for item in sample for note in item["notes"] if "read" in note]
+    if not asked:
+        sys.exit("Claude gave no usable answers. Run this again to retry.")
+    if results_file.exists():  # keep the ratings from an earlier run
+        last = json.loads(results_file.read_text(encoding="utf-8")).get("notes", [])
+        rated = {(*key(n), n["retro"]): n["useful"] for n in last if "useful" in n}
+        for note in asked:
+            if (*key(note), note["retro"]) in rated:
+                note["useful"] = rated[(*key(note), note["retro"])]
+    read, skipped = [n for n in asked if n["read"]], [n for n in asked if not n["read"]]
+    prompts_asked = len({key(n) for n in asked})
+    print(f"Of {len(asked)} notes offered with {prompts_asked} prompts, Claude would read {len(read)}.")
 
     if sys.stdin.isatty():
-        if briefings:
-            print("\nStep 3. Would these briefings have helped you or Claude?")
-            rate(briefings, MAX_BRIEFINGS_TO_RATE, "Helpful?", retros)
-        if misses:
-            print("\nStep 4. The hook stayed quiet here. Should it have shown this retro?")
-            rate(misses, MAX_MISSES_TO_RATE, "Should it have?", retros)
+        if read:
+            print("\nStep 4. Claude would read these. Would they have helped with that prompt?")
+            rate(read, MAX_READ_TO_RATE, "Helpful?", retros)
+        if skipped:
+            print("\nStep 5. Claude would skip these. Should it have read them?")
+            rate(skipped, MAX_SKIPPED_TO_RATE, "Should it have?", retros)
 
-    sessions_briefed = len({b["session"] for b in briefings})
     summary = [
-        f"Retros in the library: {len(list(retros.glob('*.md')))}",
+        f"Retros in the library: {len(titles)}",
         f"Prompts replayed: {count}",
-        f"Briefings given: {len(briefings)}, in {sessions_briefed} sessions",
-        f"Helpful briefings: {tally(briefings)}",
-        f"Briefings that came from the most-shown retro: {most_shown(briefings)} of {len(briefings)}",
-        f"Briefings cut short by the length limit: {sum(b['cut_short'] for b in briefings)} of {len(briefings)}",
-        f"Briefings that show every tip of the retro: {sum(b['all_tips'] for b in briefings)} of {len(briefings)}",
-        f"Near misses it should have shown: {tally(misses)} ({len(misses)} found)",
+        f"Prompts with an offer: {len(offered)}, {statistics.mean(i['chars'] for i in offered):.0f} characters each on average",
+        f"Notes Claude would read: {len(read)} of the {len(asked)} offered with {prompts_asked} prompts",
+        f"Helpful notes, of those Claude would read: {tally(read)}",
+        f"Skipped notes it should have read: {tally(skipped)}",
         f"Hook time per prompt: {hook_ms(retros):.0f} ms",
     ]
     if before:
         earlier = dict(line.split(": ", 1) for line in before["summary"])
-        summary = [f"{line}   (before: {earlier[label]})" if (label := line.split(": ", 1)[0]) in earlier else line
-                   for line in summary]
-        summary.append(f"Briefings you rated not helpful before, still shown: {still_shown(before, briefings)}")
-    results_file.write_text(json.dumps({"retrobrief": commit, "summary": summary, "briefings": briefings,
-                                                  "near_misses": misses}, indent=1, ensure_ascii=False), encoding="utf-8")
+        for index, line in enumerate(summary):
+            label = line.split(": ", 1)[0]
+            former = earlier.get(label) or earlier.get(FORMER_LABELS.get(label, ""))
+            summary[index] += f"   (before: {former})" if former else ""
+        now_read = {(*key(i), n["retro"]) for i in sample + again for n in i["notes"] if n.get("read")}
+        summary.append(f"Notes you rated not helpful before, that Claude would read now: {len(rejected & now_read)} of {len(rejected)}")
+    results_file.write_text(json.dumps({"retrobrief": commit, "summary": summary, "notes": asked}, indent=1, ensure_ascii=False),
+                            encoding="utf-8")
     mark = {True: "helpful", False: "not helpful", None: "not rated"}
-    lines = ["# Retrobrief baseline", "", *[f"- {s}" for s in summary], "", "## Briefings", ""]
-    lines += [f"- **{b['title']}** ({b['strength']}, {mark[b.get('useful')]}): {short(b['prompt'])}" for b in briefings]
-    lines += ["", "## Near misses", ""]
-    lines += [f"- **{m['title']}** ({m['strength']}, {mark[m.get('useful')]}): {short(m['prompt'])}" for m in misses]
+    lines = ["# Retrobrief baseline", "", *[f"- {s}" for s in summary]]
+    for heading, notes in (("Notes Claude would read", read), ("Notes Claude would skip", skipped)):
+        lines += ["", f"## {heading}", "", *[f"- **{n['title']}** ({mark[n.get('useful')]}): {short(n['prompt'])}" for n in notes]]
     (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     print("\n===== RESULTS (numbers only, safe to paste) =====")
