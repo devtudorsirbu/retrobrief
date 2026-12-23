@@ -159,11 +159,17 @@ all become "fail", and "merges" becomes "merg". It is a few rules, not a full st
 result doesn't have to be a real word. It only has to be the same for every form of a word,
 in retros and prompts alike.
 
-BM25 scores have no fixed scale: rare words score higher, and words get rarer as you add
-retros. So `search.py` also gives each result a **strength**: its score divided by the best
-score any retro could reach for that query. Strength runs from 0 to 1 and drifts far less
-than the score as the library grows. The hook decides on strength; ranking still uses the
-score.
+BM25 answers "which retro fits best?", which is what the `search` command needs. The hook has a
+different question: "is this retro about the same thing at all?" For that, `match_prompt()` in
+`search.py` checks two things:
+
+- **Enough in common.** A shared topic word counts 1, and any shared word in the retro's title
+  or tags 0.5 on top. The total must reach 2.5: three topic words, or two if one is in the
+  title. **Everyday words** ("fix", "build", "start") are not topic words.
+- **Strength.** How much of the prompt the retro covers, from 0 to 1. Rare words count more,
+  everyday words half, and words found only in the retro's body 0.7 of a title word.
+
+A long prompt is cut into parts of about 16 different words, and its best part counts.
 
 ### 4.6 Claude Code hooks
 
@@ -260,13 +266,15 @@ have a retro called "Restyle a side menu to match newer settings pages".
      this **loop guard**, Retrobrief's `claude -p` would trigger the hook too.
    - Does the prompt start with `/`? Slash commands are skipped.
    - Does it have fewer than 3 words? Too little to search on, so it's skipped.
-3. `search.py` ranks the retros, and gives each one a strength (section 4.5). The
-   side-menu retro comes first.
-4. `hook.py` keeps at most 2 results with a strength of 0.25 or more (see section 10 on
-   how that value was chosen). From each one it takes only
-   **Outcome**, **Dead ends** and **Reusable tips**, the parts that change what Claude
+3. `match_prompt()` compares the prompt with each retro (section 4.5). The side-menu retro
+   comes first.
+4. `hook.py` keeps at most 2 retros that have enough in common with the prompt and a strength
+   of 0.4 or more (see section 10 on how those values were chosen). From each one it takes only
+   **Reusable tips**, **Dead ends** and **Outcome**, the parts that change what Claude
    does next, and heads each one with the session's date, so Claude can tell an old
-   lesson from a fresh one. It caps the total at 1,500 characters.
+   lesson from a fresh one. The total is capped at 1,500 characters. When a retro doesn't fit,
+   the lessons that share words with the prompt go first, never cut in the middle, and the
+   last line gives the path of the full retro.
 5. It leaves out any retro this session was already briefed with. It keeps those ids in
    a small file per session in `~/.retrobrief/briefed`, named after the `session_id`
    (only if the id is plain letters, digits, `-` and `_`, so it can't point outside that
@@ -294,10 +302,11 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 71 | Call the model: `claude -p` (default) or the GLM HTTP API |
-| `retrobrief/search.py` | 126 | Load retros, stem words, and rank them with BM25 |
-| `retrobrief/hook.py` | 120 | The `UserPromptSubmit` hook logic, including once-per-session briefings |
+| `retrobrief/search.py` | 248 | Load retros, stem words, rank them with BM25, and match them to prompts |
+| `retrobrief/hook.py` | 152 | The `UserPromptSubmit` hook logic, including once-per-session briefings |
 | `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 980 | 99 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 1130 | 116 tests, one file per module; run `python3 -m unittest` |
+| `baseline/run.py` | 326 | Replays your own prompts through the hook and asks if the briefings help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
 | `.github/workflows/tests.yml` | 30 | Runs the tests on Python 3.10 to 3.14 on every push |
@@ -317,7 +326,7 @@ changed after creation, so no function can quietly alter data another one relies
 | Redact before sending, not after | A secret never reaches the model at all | Pattern matching can miss unusual secrets |
 | Keep the start and end of long sessions | Goal at the start, outcome at the end | Lessons from the middle of a very long session can be lost |
 | Model writes, code searches | Writing needs judgment; searching needs speed | Search matches words, not meaning |
-| Hook adds only Outcome, Dead ends, Tips | They change behavior; steps are long | Claude doesn't see the full steps unless it asks |
+| Hook adds only Tips, Dead ends, Outcome | They change behavior; steps are long | Claude doesn't see the full steps unless it asks |
 | Hook never blocks | A helper should never get in your way | A broken hook fails quietly (only stderr shows it) |
 | Brief each retro once per session | A lesson costs tokens once, not on every prompt | After compaction, an earlier briefing isn't repeated |
 | Project-only hook | Safe trial before going global | Other projects don't benefit yet |
@@ -431,7 +440,7 @@ brought in an unrelated retro about moving a docs site, at 9.08, on the words "o
 "page" only. With 7 retros, the right match scored 7.19, so its score grew five times
 while nothing about the match changed.
 
-**The fix** is the strength from section 4.5: a score as a share of the best score possible
+**The fix** was a strength: a score as a share of the best score possible
 for that prompt. Rare words raise a score and that ceiling together. Strength also does the
 job of the per-word cut-off: a chatty prompt has many words no retro covers, and they all
 count toward the ceiling.
@@ -459,6 +468,40 @@ same side menu, so it is partly on topic (0.277).
 
 These are test prompts, not real ones. Re-check the cut-off on your own library:
 `retrobrief brief "<prompt>"` shows what the hook would do.
+
+(That cut-off of 0.25 was replaced too; see the next section.)
+
+### What a test on a real repo showed
+
+`baseline/run.py` replayed 1,496 prompts from one repo's 101 sessions through the hook. The
+person rated 8 of the 86 briefings, picked at random. **None was helpful.** Three causes:
+
+1. **One shared word was enough.** "please fix it" holds one searchable word, "fix". Any retro
+   with that word scored 0.4, because the score only looked at the words that were left.
+2. **One long retro matched everything.** 76 of the 86 briefings came from the same retro. For a
+   new user the library holds one or two retros, so no word is "common" yet.
+3. **Detailed tasks scored lower than short replies.** Every word the retro didn't contain
+   counted against a long task, so it scored 0.17 while "please fix it" scored 0.4.
+
+All 86 briefings also hit the length limit, which cut off the tips, the last section.
+
+**The fix** is `match_prompt()` (section 4.5). It was tuned on an invented project with 6 retros
+and 96 labelled prompts, then checked once on a second invented project that played no part in
+the tuning. This is that second project, with a library of one retro at a time:
+
+| | Before | After |
+|---|---|---|
+| Briefings given | 73 | 24 |
+| Of those, helpful | 15 (20%) | 13 (54%) |
+| Lessons found, of 19 | 15 | 13 |
+
+Two other ideas were tried and dropped. Learning which words are common from the person's own
+sessions did no better than a fixed list of everyday words. And counting how often a retro uses
+a word, as BM25 does, favoured the project's nouns over the error message a retro quotes once.
+
+**What still goes wrong.** Requests on the same page or data as a retro, but for another
+reason, still match: "sort the reservations table by date" brings in a retro about expiring
+reservations. Telling those apart takes meaning, not words.
 
 ### Other limits
 
@@ -522,4 +565,5 @@ Do these in order. Each one should take 5 to 15 minutes.
 | **False positive** | A match that scores high but isn't relevant |
 | **Stop words** | Very common words ("the", "and") that search usually ignores |
 | **Stem** | A word with its plain English ending cut off, so "failed" and "failing" both become "fail" |
-| **Strength** | A search score as a share of the best score possible for that query, from 0 to 1 |
+| **Strength** | How much of a prompt (or of its best part) a retro covers, from 0 to 1 |
+| **Everyday words** | Words people type about any task ("fix", "build"), which don't show what a prompt is about |

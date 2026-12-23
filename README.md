@@ -79,8 +79,8 @@ A retro has these sections:
 ## Reusable tips   up to five things to apply next time
 ```
 
-`brief` prints what Claude would receive for a task. It shows only the outcome, dead ends
-and tips, because those change what Claude does next, plus the date of each session, so
+`brief` prints what Claude would receive for a task. It shows only the tips, dead ends and
+outcome, because those change what Claude does next, plus the date of each session, so
 Claude can weigh how current a lesson is:
 
 ```text
@@ -88,12 +88,11 @@ $ retrobrief brief "the login test fails with 401 after I merged main"
 Retrobrief briefing: lessons from similar past sessions. Use them if they apply; ignore them if not.
 
 ### Fix a login test broken by a merge (session 3f2a9c1e, 2026-12-01)
-Outcome:
-Worked. The merge renamed the auth token header, so the API answered 401.
-Dead ends:
-- Regenerating the test token did nothing: the token was fine, the header name was wrong.
 Reusable tips:
 - When a test flips to 401 right after a merge, diff the auth headers before touching tokens.
+Dead ends:
+- Regenerating the test token did nothing: the token was fine, the header name was wrong.
+Outcome: Worked. The merge renamed the auth token header, so the API answered 401.
 
 $ retrobrief brief "write a haiku about autumn"
 No retro matches this task well enough to brief on.
@@ -134,12 +133,16 @@ prompt can still bring in a different retro. The hook keeps a small file per ses
 `~/.retrobrief/briefed` and deletes files older than 30 days. After Claude Code compacts a
 long conversation, a lesson briefed earlier is not repeated.
 
-- At most 2 retros and 1,500 characters per briefing, and only retros that reach 25% of the
-  best score possible for the prompt. Raw scores grow as you add retros; this share drifts far
-  less, so one cut-off works for a small library and a large one. A long, chatty prompt has
-  many words that no retro covers, so it needs a stronger match. Filler words such as "the" and
-  "please" are ignored, and so are single letters and the words "claude" and "code", which
-  nearly every retro of a Claude Code session contains.
+- At most 2 retros and 1,500 characters per briefing. If a retro doesn't fit, the lessons that
+  share words with your prompt go first, each one whole, with the path of the full retro.
+- A retro must have enough in common with your prompt: three topic words, or two if one is in
+  its title or tags. Everyday words such as "fix", "build" and "start" don't count as topic
+  words, so "please fix it" brings in nothing.
+- It must also cover at least 40% of the prompt, or of the best part of a long prompt. A long
+  task is matched in parts of about 16 words, so one relevant paragraph is enough.
+- Filler words such as "the" and "please" are ignored, and so are single letters, stack-trace
+  lines and the words "claude" and "code", which nearly every retro of a Claude Code session
+  contains.
 - Prompts under 3 words and slash commands are skipped.
 - It never blocks a prompt. Errors go to stderr and the prompt continues.
 - Retrobrief's own `claude -p` calls set `RETROBRIEF_CHILD=1`, so the hook skips them.
@@ -202,7 +205,8 @@ adapters for their session files and hooks are possible. Contributions are welco
    as Markdown with a small header (session id, title, project, date, tags).
 5. **Search** (`retrobrief/search.py`): rank retros with BM25, with title and tag matches
    weighted above the body. Forms of one word ("fail", "fails", "failed", "failing") count
-   as the same word.
+   as the same word. The hook uses a stricter match, described
+   [above](#automatic-briefings-claude-code-hook).
 
 With the default provider, Retrobrief runs `claude -p` with no tools and no session saving, so
 writing a retro never edits files or adds new sessions to your history.
@@ -223,6 +227,13 @@ python3 -m unittest
 
 GitHub Actions runs them on Python 3.10 to 3.14, on Linux and macOS, and checks that the
 installed `retrobrief` command works.
+
+## How well does it work on your repo?
+
+`baseline/run.py` replays the prompts you typed in one repo through the hook, in time order,
+and asks whether each briefing would have helped. Run it from inside that repo, from a clone of
+this one: `python3 /path/to/retrobrief/baseline/run.py`. It asks before making any model calls
+and keeps its results in `~/.retrobrief/baseline/`, so you can compare versions.
 
 ## Background
 

@@ -9,7 +9,8 @@ Run it from inside the repo you want to test:
    only retros of sessions that had already ended, so no retro can match its own session.
 3. Ask you whether each briefing would have helped, then save a report.
 
-It uses Retrobrief as it is and changes neither it nor your repo. Everything is saved in
+The first results are kept as before.json, and later versions of Retrobrief are compared with them.
+It changes neither Retrobrief nor your repo. Everything is saved in
 ~/.retrobrief/baseline/<repo>/. The report quotes your prompts, so read it before sharing it.
 """
 
@@ -39,10 +40,10 @@ from retrobrief.cli import DEFAULT_MIN_STEPS, IN_PROGRESS_SECONDS, _session_file
 from retrobrief.hook import MIN_PROMPT_WORDS, MIN_STRENGTH, run_hook  # noqa: E402
 from retrobrief.models import DEFAULT_MODELS, make_model  # noqa: E402
 from retrobrief.retro import make_retro, read_retro, write_retro  # noqa: E402
-from retrobrief.search import search  # noqa: E402
+from retrobrief.search import match_prompt  # noqa: E402
 from retrobrief.transcript import _events_from_user, load_session  # noqa: E402
 
-NEAR_MISS = 0.10  # below MIN_STRENGTH but above this: worth asking whether the hook missed it
+NEAR_MISS = 0.25  # below MIN_STRENGTH but above this: worth asking whether the hook missed it
 MAX_BRIEFINGS_TO_RATE, MAX_MISSES_TO_RATE = 20, 8
 PARALLEL_CALLS = 4
 TAIL_BYTES = 256 * 1024
@@ -148,7 +149,7 @@ def replay(sessions: list[Path], retros: Path) -> tuple[int, list[dict], list[di
             seen_file = state / session_id
             before = seen_file.read_text().split() if seen_file.exists() else []
             output = run_hook(json.dumps({"prompt": text, "session_id": session_id}), library, {}, state)
-            results = {r.retro.session_id: r for r in search(text, library, limit=1000)}
+            results = {r.retro.session_id: r for r in match_prompt(text, library)}
             item = {"session": session_id, "time": stamp, "prompt": text}
             if output:
                 context = json.loads(output)["hookSpecificOutput"]["additionalContext"]
@@ -157,11 +158,12 @@ def replay(sessions: list[Path], retros: Path) -> tuple[int, list[dict], list[di
                     found = results[retro_id]
                     briefings.append({**item, "retro": retro_id, "title": found.retro.title,
                                       "strength": round(found.strength, 3), "cut_short": block.endswith("…"),
+                                      "all_tips": all(tip in block for tip in tip_lines(found.retro.body)),
                                       "shown": block.split("\n", 1)[-1]})
             elif results:
                 best = next(iter(results.values()))
                 key = (session_id, best.retro.session_id)
-                if (NEAR_MISS <= best.strength < MIN_STRENGTH and best.retro.session_id not in before
+                if (best.enough_in_common and NEAR_MISS <= best.strength < MIN_STRENGTH and best.retro.session_id not in before
                         and best.strength > misses.get(key, {"strength": 0})["strength"]):
                     misses[key] = {**item, "retro": best.retro.session_id, "title": best.retro.title,
                                    "strength": round(best.strength, 3)}
@@ -175,10 +177,20 @@ def short(text: str, limit: int = 160) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def tip_lines(body: str) -> list[str]:
+    section = body.split("## Reusable tips", 1)[-1] if "## Reusable tips" in body else ""
+    return [line.strip() for line in section.splitlines() if line.strip().startswith("-")]
+
+
 def tips(retros: Path, retro_id: str) -> str:
-    body = read_retro(retros / f"{retro_id}.md").body
-    section = body.split("## Reusable tips", 1)[-1] if "## Reusable tips" in body else body
-    return "\n".join("     " + short(line) for line in section.splitlines() if line.strip().startswith("-"))[:700]
+    return "\n".join("     " + short(line) for line in tip_lines(read_retro(retros / f"{retro_id}.md").body))[:700]
+
+
+def still_shown(before: dict, briefings: list[dict]) -> str:
+    """How many briefings rated not helpful last time are still given for the same prompt."""
+    rejected = [b for b in before["briefings"] if b.get("useful") is False]
+    now = {(b["session"], b["time"], b["retro"]) for b in briefings}
+    return f"{sum((b['session'], b['time'], b['retro']) in now for b in rejected)} of {len(rejected)}"
 
 
 def rate(items: list[dict], limit: int, question: str, retros: Path) -> None:
@@ -190,7 +202,7 @@ def rate(items: list[dict], limit: int, question: str, retros: Path) -> None:
     """
     sample = random.Random(0).sample(items, min(len(items), limit))
     for number, item in enumerate(sample, 1):
-        print(f"\n{number}/{len(sample)}  You typed: {short(item['prompt'], 220)}")
+        print(f"\n{number}/{len(sample)}  Prompt: {short(item['prompt'], 220)}")
         print(f"     Retro: {item['title']} (strength {item['strength']})")
         # For a briefing, show exactly what Claude would get, cut short or not.
         print("\n".join("     " + line for line in item["shown"].splitlines()) if "shown" in item else tips(retros, item["retro"]))
@@ -231,6 +243,14 @@ def main() -> None:
 
     folders = repo_folders()
     out = Path.home() / ".retrobrief" / "baseline" / folders[0].name
+    commit = subprocess.run(["git", "-C", str(ROOT), "log", "-1", "--format=%h", "--", "retrobrief"],
+                            capture_output=True, text=True).stdout.strip()
+    results_file, before_file = out / "results.json", out / "before.json"
+    if results_file.exists() and not before_file.exists() and json.loads(results_file.read_text())["retrobrief"] != commit:
+        shutil.copy(results_file, before_file)
+    before = json.loads(before_file.read_text(encoding="utf-8")) if before_file.exists() else None
+    if before and before["retrobrief"] == commit:
+        before = None  # same version: nothing to compare
     retros = out / "retros"
     now = time.time()
     sessions = []
@@ -273,12 +293,16 @@ def main() -> None:
         f"Helpful briefings: {tally(briefings)}",
         f"Briefings that came from the most-shown retro: {most_shown(briefings)} of {len(briefings)}",
         f"Briefings cut short by the length limit: {sum(b['cut_short'] for b in briefings)} of {len(briefings)}",
+        f"Briefings that show every tip of the retro: {sum(b['all_tips'] for b in briefings)} of {len(briefings)}",
         f"Near misses it should have shown: {tally(misses)} ({len(misses)} found)",
         f"Hook time per prompt: {hook_ms(retros):.0f} ms",
     ]
-    commit = subprocess.run(["git", "-C", str(ROOT), "log", "-1", "--format=%h", "--", "retrobrief"],
-                            capture_output=True, text=True).stdout.strip()
-    (out / "results.json").write_text(json.dumps({"retrobrief": commit, "summary": summary, "briefings": briefings,
+    if before:
+        earlier = dict(line.split(": ", 1) for line in before["summary"])
+        summary = [f"{line}   (before: {earlier[label]})" if (label := line.split(": ", 1)[0]) in earlier else line
+                   for line in summary]
+        summary.append(f"Briefings you rated not helpful before, still shown: {still_shown(before, briefings)}")
+    results_file.write_text(json.dumps({"retrobrief": commit, "summary": summary, "briefings": briefings,
                                                   "near_misses": misses}, indent=1, ensure_ascii=False), encoding="utf-8")
     mark = {True: "helpful", False: "not helpful", None: "not rated"}
     lines = ["# Retrobrief baseline", "", *[f"- {s}" for s in summary], "", "## Briefings", ""]

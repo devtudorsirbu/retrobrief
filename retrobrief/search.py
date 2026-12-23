@@ -1,4 +1,9 @@
-"""Rank retros for a query with BM25, weighting title and tags above the body."""
+"""Find retros by the words they share with a query or a prompt.
+
+search() answers a query the person typed: BM25, weighting title and tags above the body.
+match_prompt() decides which retros fit a prompt well enough to brief Claude on, which needs
+more care, because nobody asked for those results.
+"""
 
 from __future__ import annotations
 
@@ -28,7 +33,43 @@ STOP_WORDS = frozenset(
     "uses", "used", "wants", "wanted", "needs", "needed", "gets", "getting", "got", "makes", "making", "made",
     "likes", "liked", "tells", "told",
 }
+# Words people type about any task. They still help to rank retros, but they don't show what a
+# prompt is about: "please fix it" used to bring in any retro that contained "fix".
+EVERYDAY_WORDS = frozenset(
+    """able actually add agent ahead already another answer anything app apply approve ask back bad begin best better
+    big bit branch break bring bug build call case catch cause change check clean clear close come command commit
+    complete confirm continue copy correct create current cut date day deal decide default delete deploy detail
+    different doc document done double draft easy edit end enough error even ever every everything exact example
+    expect explain extra fail far fast feature file fill final find fine finish first fix flow follow found full
+    function give go going good guess handle happen happy hard help hide hold idea implement important improve
+    include info install instead issue item job keep kind know large last late later latest leave left less level
+    line link list little live local long look lot main many maybe mean mention merge message mind minute miss mode
+    moment morning move much name near never new next nice night note nothing number old open option order original
+    part pass past people perfect person pick piece place plan point possible problem project prompt proper pull push
+    put question quick quite read ready real really reason recent remove rename repo replace reply report request
+    rest result review rewrite right run safe save say screen script second see seem send separate session set setup
+    ship short show side similar simple since single size small something soon sort sound space split start state
+    status stay step stick still stop stuff sure swap switch take talk task test thing think three time tiny today
+    together tomorrow top total touch track true try turn two type understand undo update user version view wait way
+    week well whole wire wonder word work worry write wrong yeah yep yesterday yet""".split()
+)
+EVERYDAY_WEIGHT = 0.5  # how much an everyday word counts in a prompt, next to 1 for a topic word
+# What a prompt and a retro must have in common to be about the same thing: a topic word counts
+# 1, and any word in the retro's title or tags 0.5 on top. So three topic words are enough, or
+# two if one is in the title, or one in the title next to two everyday words from it ("the login
+# test fails after the merge" for "Fix a login test broken by a merge").
+ENOUGH_IN_COMMON = 2.5
+HEADING_BONUS = 0.5
+BODY_CREDIT = 0.7  # what a prompt word found only in a retro's body is worth, next to 1 for its title and tags
+# A long prompt is matched in parts of about this many different words, and its best part counts.
+# As a whole, every sentence about something else would count against a match.
+PART_WORDS = 16
+MAX_PARTS = 40  # for a huge paste, match only this many parts from its start and end
+# Lines of a pasted stack trace name files and libraries, not the problem.
+STACK_FRAME = re.compile(r"^\s*(?:at\s\S.*:\d+|File \".+\", line \d+).*$", re.MULTILINE)
+SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+|\n+")
 MIN_WORD_LENGTH = 2  # single letters, like the "s" in "let's", carry no topic
+NOUNS_IN_ING = frozenset({"building", "listing", "meeting", "setting"})  # not a form of "build", "list"…
 MIN_STEM_LENGTH = 3  # never cut a word shorter than this, so "bus" and "red" stay whole
 TITLE_AND_TAG_WEIGHT = 3
 K1, B = 1.5, 0.75
@@ -38,7 +79,13 @@ K1, B = 1.5, 0.75
 class Result:
     retro: Retro
     score: float  # BM25: ranks retros for one query, but grows with the size of the library
-    strength: float  # score as a share of the best score any retro could get for the query, 0 to 1
+
+
+@dataclass(frozen=True)
+class Match:
+    retro: Retro
+    strength: float  # how much of the prompt's best part the retro covers, 0 to 1, rare words counting more
+    enough_in_common: bool  # enough topic words in common to be about the same thing
 
 
 def _undouble(word: str) -> str:
@@ -57,6 +104,8 @@ def stem(word: str) -> str:
         return word[:-3] + "y"
     if word.endswith("s") and not word.endswith(("ss", "is")) and len(word) - 1 >= MIN_STEM_LENGTH:
         word = word[:-1]
+    if word in NOUNS_IN_ING:
+        return word
     if word.endswith("ing") and len(word) - 3 >= MIN_STEM_LENGTH:
         word = _undouble(word[:-3])
     elif word.endswith("ed") and not word.endswith("eed") and len(word) - 2 >= MIN_STEM_LENGTH:
@@ -75,8 +124,15 @@ def query_terms(query: str) -> set[str]:
     return set(_words(query))
 
 
+EVERYDAY_STEMS = frozenset(stem(word) for word in EVERYDAY_WORDS)
+
+
+def _heading(retro: Retro) -> list[str]:
+    return _words(retro.title + " " + " ".join(retro.tags))
+
+
 def _document(retro: Retro) -> Counter:
-    heading = _words(retro.title + " " + " ".join(retro.tags))
+    heading = _heading(retro)
     return Counter(_words(retro.body)) + Counter({w: TITLE_AND_TAG_WEIGHT * n for w, n in Counter(heading).items()})
 
 
@@ -93,34 +149,100 @@ def load_retros(folder: Path) -> list[Retro]:
     return retros
 
 
-def search(query: str, folder: Path, limit: int = 5) -> list[Result]:
-    retros = load_retros(folder)
-    terms = query_terms(query)
-    if not retros or not terms:
-        return []
-    docs = [_document(p) for p in retros]
-    lengths = [sum(d.values()) for d in docs]
-    average = sum(lengths) / len(lengths)
+def _rarity(terms: set[str], docs: list[Counter]) -> dict[str, float]:
+    """BM25's idf: how rare each word is among the retros. Leaves out words no retro contains."""
     idf = {}
     for term in terms:
         containing = sum(1 for d in docs if term in d)
         if containing:
             idf[term] = math.log(1 + (len(docs) - containing + 0.5) / (containing + 0.5))
-    if not idf:
+    return idf
+
+
+def search(query: str, folder: Path, limit: int = 5) -> list[Result]:
+    retros = load_retros(folder)
+    if not retros:
         return []
-    # BM25 gives one term at most idf * (K1 + 1), so this is the best score any retro could
-    # get. A prompt word no retro contains still counts against every match, but at the
-    # library's average word weight: its own idf would be the largest possible, and grow with
-    # the library, so matches would fade as retros were added.
-    average_idf = sum(idf.values()) / len(idf)
-    best_possible = (sum(idf.values()) + average_idf * (len(terms) - len(idf))) * (K1 + 1)
+    docs = [_document(p) for p in retros]
+    lengths = [sum(d.values()) for d in docs]
+    average = sum(lengths) / len(lengths)
+    idf = _rarity(query_terms(query), docs)
     results = []
     for retro, doc, length in zip(retros, docs, lengths):
         score = 0.0
-        for term in terms:
+        for term, rarity in idf.items():
             frequency = doc.get(term, 0)
-            if frequency:  # a word in this retro is in the library, so it has an idf
-                score += idf[term] * frequency * (K1 + 1) / (frequency + K1 * (1 - B + B * length / average))
+            if frequency:
+                score += rarity * frequency * (K1 + 1) / (frequency + K1 * (1 - B + B * length / average))
         if score > 0:
-            results.append(Result(retro, score, score / best_possible))
+            results.append(Result(retro, score))
     return sorted(results, key=lambda r: r.score, reverse=True)[:limit]
+
+
+def prompt_parts(prompt: str) -> list[list[frozenset[str]]]:
+    """Split a prompt into parts of whole sentences, each about PART_WORDS different words long.
+
+    A part is a list of what was typed between spaces, each as its set of search words, so
+    "batch-b2" or a file path is one item, however many words it holds.
+    """
+    parts: list[list[frozenset[str]]] = []
+    part: list[frozenset[str]] = []
+    words: set[str] = set()
+    for sentence in SENTENCE_END.split(STACK_FRAME.sub("", prompt)):
+        items = [frozenset(found) for typed in sentence.split() if (found := _words(typed))]
+        for start in range(0, len(items), PART_WORDS):  # a very long sentence is cut into pieces
+            piece = items[start:start + PART_WORDS]
+            new = frozenset().union(*piece)
+            if part and len(words | new) > PART_WORDS:
+                parts.append(part)
+                part, words = [], set()
+            part, words = part + piece, words | new
+    if part:
+        parts.append(part)
+    return parts if len(parts) <= MAX_PARTS else parts[: MAX_PARTS // 2] + parts[-(MAX_PARTS // 2):]
+
+
+def _in_common(item: frozenset[str], doc: Counter, heading: set[str]) -> float:
+    """How much one typed item says that the prompt and the retro are about the same thing."""
+    topic = any(word in doc and word not in EVERYDAY_STEMS for word in item)
+    return (1.0 if topic else 0.0) + (HEADING_BONUS if item & heading else 0.0)
+
+
+def match_prompt(prompt: str, folder: Path) -> list[Match]:
+    """Retros that share something with the prompt, best first, each judged on the prompt's best part for it.
+
+    How often a retro uses a word is ignored on purpose. It would favour a project's everyday
+    nouns, which a retro repeats, over the error message it quotes once.
+    """
+    parts = prompt_parts(prompt)
+    retros = load_retros(folder) if parts else []
+    docs = [_document(retro) for retro in retros]
+    headings = [set(_heading(retro)) for retro in retros]
+    idf = _rarity({word for part in parts for item in part for word in item}, docs)
+    if not idf:
+        return []
+    best: dict[int, Match] = {}
+    for part in parts:
+        items = set(part)
+        words = frozenset().union(*items)
+        known = [idf[word] for word in words if word in idf]
+        if not known:
+            continue
+        # A word no retro contains still counts against every match, but at the average rarity:
+        # its own would be the largest possible, and grow with the library, so matches would
+        # fade as retros were added.
+        average = sum(known) / len(known)
+        weights = {w: idf.get(w, average) * (EVERYDAY_WEIGHT if w in EVERYDAY_STEMS else 1.0) for w in words}
+        whole = sum(weights.values())
+        for index, (retro, doc, heading) in enumerate(zip(retros, docs, headings)):
+            covered = sum(weights[w] * (1.0 if w in heading else BODY_CREDIT) for w in words if w in doc)
+            if covered:
+                common = sum(_in_common(item, doc, heading) for item in items)
+                match = Match(retro, covered / whole, common >= ENOUGH_IN_COMMON)
+                if index not in best or _rank(match) > _rank(best[index]):
+                    best[index] = match
+    return sorted(best.values(), key=_rank, reverse=True)
+
+
+def _rank(match: Match) -> tuple[bool, float]:
+    return match.enough_in_common, match.strength

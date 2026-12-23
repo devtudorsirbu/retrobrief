@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from retrobrief.retro import Retro, write_retro
-from retrobrief.search import search, stem
+from retrobrief.search import MAX_PARTS, EVERYDAY_WORDS, STOP_WORDS, match_prompt, prompt_parts, search, stem
 
 
 def _retro(session_id: str, title: str, tags: tuple[str, ...], body: str) -> Retro:
@@ -83,6 +83,31 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(search("the export test fails after a merge", self.folder)[0].retro.session_id, "g7")
 
 
+class MatchPromptTest(unittest.TestCase):
+    """match_prompt decides what to brief on; search answers what the person looks up."""
+
+    setUp, tearDown = SearchTest.setUp, SearchTest.tearDown
+
+    def test_search_still_finds_everyday_words_but_a_prompt_needs_more(self):
+        self.assertEqual([r.retro.session_id for r in search("fix", self.folder)], ["a1"])
+        self.assertFalse(any(r.enough_in_common for r in match_prompt("fix it", self.folder)))
+
+    def test_two_topic_words_are_enough_when_one_is_in_the_title(self):
+        best = match_prompt("the login header is wrong", self.folder)[0]
+        self.assertEqual((best.retro.session_id, best.enough_in_common), ("a1", True))
+
+    def test_two_topic_words_from_the_body_are_not_enough(self):
+        self.assertFalse(match_prompt("which token header", self.folder)[0].enough_in_common)
+
+    def test_a_long_prompt_is_split_and_a_huge_one_is_capped(self):
+        self.assertEqual(len(prompt_parts("fix the login test")), 1)
+        self.assertGreater(len(prompt_parts(". ".join(f"alpha{n} beta{n} gamma{n}" for n in range(20)))), 1)
+        self.assertLessEqual(len(prompt_parts("\n".join(f"line{n} of{n} a{n} log{n}" for n in range(9000)))), MAX_PARTS)
+
+    def test_everyday_words_are_not_also_filler_words(self):
+        self.assertEqual(EVERYDAY_WORDS & STOP_WORDS, set())
+
+
 class StemTest(unittest.TestCase):
     def test_joins_common_word_forms(self):
         groups = [
@@ -109,6 +134,8 @@ class StemTest(unittest.TestCase):
     def test_leaves_short_and_unrelated_words_apart(self):
         self.assertEqual(stem("bus"), "bus")
         self.assertEqual(stem("class"), "class")
+        self.assertEqual(stem("settings"), stem("setting"))
+        self.assertNotEqual(stem("settings"), stem("set"))
         self.assertNotEqual(stem("deploy"), stem("deployment"))  # only plain inflections are joined
 
 

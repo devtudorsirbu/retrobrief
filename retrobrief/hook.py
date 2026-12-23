@@ -14,20 +14,18 @@ from pathlib import Path
 from typing import Mapping
 
 from retrobrief.retro import Retro
-from retrobrief.search import Result, search
+from retrobrief.search import Match, match_prompt, query_terms
 
 CHILD_ENV = "RETROBRIEF_CHILD"  # set on Retrobrief's own `claude -p` calls, so they skip this hook
-# Share of the best possible score below which a match is too weak to be worth the context.
-# Raw BM25 scores grow with the size of the library, so a fixed score floor let more stray
-# matches through as retros were added; this share drifts far less. A long, chatty prompt has
-# many words no retro covers, so its share stays low. Tuned on the prompts in
-# tests/test_hook.py, in libraries of 5 to 502 retros, with and without words shared across
-# retros: relevant matches had 0.299 or more, irrelevant ones 0.201 or less.
-MIN_STRENGTH = 0.25
+# How much of the prompt a retro must cover to be worth the context, next to having enough topic
+# words in common (search.py). Both were tuned on one invented project with 96 labelled prompts
+# and then checked on a second one that played no part in the tuning.
+MIN_STRENGTH = 0.4
 MAX_RESULTS = 2
 MAX_CONTEXT_CHARS = 1500
 MIN_PROMPT_WORDS = 3
-KEPT_SECTIONS = ("Outcome", "Dead ends", "Reusable tips")
+LESSON_SECTIONS = ("Reusable tips", "Dead ends")  # most useful first
+LIST_ITEM = re.compile(r"^(?:[-*+]|\d+[.)])\s")
 SECTION = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 SAFE_SESSION_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 # Which retros each session was already briefed with is kept this long. Claude Code itself
@@ -41,31 +39,65 @@ def _sections(body: str) -> dict[str, str]:
     return {name.strip(): text.strip() for name, text in zip(parts[1::2], parts[2::2])}
 
 
-def _summary(retro: Retro, limit: int) -> str:
+def _lessons(section: str) -> list[str]:
+    """The bullets of a section, each with its continuation lines."""
+    lessons: list[str] = []
+    for line in filter(None, map(str.strip, section.splitlines())):
+        if lessons and not LIST_ITEM.match(line):
+            lessons[-1] += " " + line
+        else:
+            lessons.append(line)
+    return lessons
+
+
+def _summary(retro: Retro, limit: int, prompt: str, folder: Path) -> str:
+    """The retro's most useful lessons that fit the limit, whole. Points to the file if any are left out."""
     sections = _sections(retro.body)
     date = retro.started[:10]  # shown so Claude can weigh how current a lesson is
-    lines = [f"### {retro.title} (session {retro.session_id[:8]}{', ' + date if date else ''})"]
-    lines += [f"{name}:\n{sections[name]}" for name in KEPT_SECTIONS if sections.get(name)]
-    text = "\n".join(lines)
+    title = f"### {retro.title} (session {retro.session_id[:8]}{', ' + date if date else ''})"
+    pointer = f"More lessons from this session: {folder / (retro.session_id + '.md')}"
+    asked = query_terms(prompt)
+    lessons = [(name, text) for name in LESSON_SECTIONS for text in _lessons(sections.get(name, ""))]
+    # Lessons that share words with the prompt come first; ties keep tips before dead ends.
+    by_use = sorted(range(len(lessons)), key=lambda i: -len(asked & query_terms(lessons[i][1])))
+    outcome = " ".join(sections.get("Outcome", "").split())
+
+    def render(chosen: set[int], with_outcome: bool, with_pointer: bool) -> str:
+        lines = [title]
+        for name in LESSON_SECTIONS:
+            texts = [text for i, (section, text) in enumerate(lessons) if i in chosen and section == name]
+            lines += [f"{name}:", *texts] if texts else []
+        lines += [f"Outcome: {outcome}"] if with_outcome else []
+        return "\n".join([*lines, pointer] if with_pointer else lines)
+
+    everything = render(set(by_use), bool(outcome), False)
+    if len(everything) <= limit:
+        return everything
+    chosen: set[int] = set()
+    for index in by_use:
+        if len(render(chosen | {index}, False, True)) <= limit:
+            chosen.add(index)
+    with_outcome = bool(outcome) and len(render(chosen, True, True)) <= limit
+    text = render(chosen, with_outcome, True)
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _strong_matches(prompt: str, folder: Path, skip: set[str]) -> list[Result]:
-    """The best retros for the prompt that clear MIN_STRENGTH, leaving out the ids in skip."""
-    results = search(prompt, folder, limit=MAX_RESULTS + len(skip))
-    return [r for r in results if r.strength >= MIN_STRENGTH and r.retro.session_id not in skip][:MAX_RESULTS]
+def _strong_matches(prompt: str, folder: Path, skip: set[str]) -> list[Match]:
+    """The best retros for the prompt that are clearly about the same thing, leaving out the ids in skip."""
+    strong = [r for r in match_prompt(prompt, folder) if r.enough_in_common and r.strength >= MIN_STRENGTH]
+    return [r for r in strong if r.retro.session_id not in skip][:MAX_RESULTS]
 
 
-def _briefing(results: list[Result]) -> str:
+def _briefing(results: list[Match], prompt: str, folder: Path) -> str:
     if not results:
         return ""
     per_result = (MAX_CONTEXT_CHARS - len(HEADER) - 2 * len(results)) // len(results)
-    blocks = [_summary(r.retro, per_result) for r in results]
+    blocks = [_summary(r.retro, per_result, prompt, folder) for r in results]
     return "\n\n".join([HEADER, *blocks])
 
 
 def build_context(prompt: str, folder: Path) -> str:
-    return _briefing(_strong_matches(prompt, folder, set()))
+    return _briefing(_strong_matches(prompt, folder, set()), prompt, folder)
 
 
 def _state_file(briefed_dir: Path | None, session_id: object) -> Path | None:
@@ -116,5 +148,5 @@ def run_hook(payload: str, folder: Path, env: Mapping[str, str], briefed_dir: Pa
         return ""
     if state:
         _remember(state, [r.retro.session_id for r in results])
-    context = _briefing(results)
+    context = _briefing(results, prompt, folder)
     return json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}})

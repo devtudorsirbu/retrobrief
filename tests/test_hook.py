@@ -257,5 +257,128 @@ class BriefOncePerSessionTest(unittest.TestCase):
         self.assertIn("could not save briefing state", err.getvalue())
 
 
+IMPORT_BODY = """## Goal
+Let the shop import new price lists from its suppliers every night.
+
+## Outcome
+Worked. Batch B1 shipped with a Redis queue and a preview page. Batches B2 and B3 were left for later.
+
+## Steps that worked
+1. Wrote the parser, then the job that saves the prices.
+
+## Dead ends
+- `npm run import` failed on a laptop with "REDIS_URL is not defined". Copy the address from the team vault.
+- Reading a whole file into memory crashed on the largest supplier. Read it line by line instead.
+- Starting the build before the parser worked wasted an hour. Test the parser first, then commit the fix.
+- A comma as decimal sign made prices a hundred times too high. Check the number format of each supplier.
+- The nightly job ran twice after a restart. Give every import a key and skip the finished ones.
+- The progress bar stayed at zero. Ask the queue for the progress, not the database.
+
+## Reusable tips
+- On a laptop without Redis, run import commands with `--dry-run`, which needs no queue.
+- After a deploy, import one small file by hand and check three prices in the shop.
+- Keep the old prices for a week, so that a bad import can be undone.
+- Send price changes above twenty percent to the owner for approval first.
+"""
+
+
+class OnlyOneRetroTest(unittest.TestCase):
+    """A new user's library holds one long retro. It must not match everything they type."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        write_retro(Retro("prices1", "Add nightly supplier price imports", "~/p", "2026-10-13", ("imports", "redis"),
+                          IMPORT_BODY), self.folder)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def brief(self, prompt: str) -> str:
+        return _context(run_hook(_payload(prompt), self.folder, {}))
+
+    def test_short_replies_get_nothing(self):
+        for prompt in ("please fix it", "make a new build", "ok commit that", "check it first then deploy",
+                       "run the tests again please", "now run all the tests"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.brief(prompt), "")
+
+    def test_a_hyphenated_name_counts_as_one_word(self):
+        self.assertEqual(self.brief("show the plan of batch-b2 please"), "")
+
+    def test_another_task_in_the_same_project_gets_nothing(self):
+        self.assertEqual(self.brief("the customer list page is slow, can you make it load faster?"), "")
+
+    def test_the_same_task_is_briefed(self):
+        self.assertIn("Add nightly supplier price imports", self.brief("add a new nightly import that reads supplier prices"))
+
+    def test_a_long_task_is_judged_on_its_best_part(self):
+        task = ("Some background first. The shop has a public site, an admin area and a phone "
+                "app. Keep the colours and the fonts as they are for now. The owner wants the "
+                "invoices grouped by month, a cleaner sidebar and larger photos in the gallery. "
+                "Then run the nightly import of supplier prices on a laptop, with no Redis queue there. "
+                "Finish with screenshots of the gallery at phone and laptop width, and write a summary for the owner "
+                "that lists the open questions about invoices, photos and the sidebar.")
+        self.assertIn("Add nightly supplier price imports", self.brief(task))
+
+    def test_a_long_task_about_something_else_gets_nothing(self):
+        task = ("Some background first. The shop has a public site, an admin area and a phone "
+                "app. Keep the colours and the fonts as they are for now. The owner wants the "
+                "invoices grouped by month, a cleaner sidebar and larger photos in the gallery. "
+                "Finish with screenshots of the gallery at phone and laptop width, and write a summary for the owner "
+                "that lists the open questions about invoices, photos and the sidebar.")
+        self.assertEqual(self.brief(task), "")
+
+    def test_a_pasted_error_is_briefed(self):
+        error = ("why does this happen\n"
+                 "Error: REDIS_URL is not defined, set it before you run `npm run import`\n"
+                 + "\n".join(f"    at step{n} (node_modules/lib{n}/dist/bundle{n}.js:{n}:13)" for n in range(30)))
+        self.assertIn("Add nightly supplier price imports", self.brief(error))
+
+
+class BriefingTextTest(unittest.TestCase):
+    """The briefing fits its limit with whole lessons, the most useful ones first."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        for session_id, title in (("prices1", "Add nightly supplier price imports"), ("prices2", "Add price imports for new suppliers")):
+            write_retro(Retro(session_id, title, "~/p", "2026-10-13", ("imports", "redis"), IMPORT_BODY), self.folder)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def brief(self, prompt: str) -> str:
+        return _context(run_hook(_payload(prompt), self.folder, {}))
+
+    def test_tips_come_before_dead_ends(self):
+        context = self.brief("add nightly supplier price imports")
+        self.assertLess(context.index("Reusable tips:"), context.index("Dead ends:"))
+
+    def test_lessons_are_never_cut_in_the_middle(self):
+        context = self.brief("add nightly supplier price imports")
+        lessons = {line for line in IMPORT_BODY.splitlines() if line.startswith("- ")}
+        shown = [line for line in context.splitlines() if line.startswith("- ")]
+        self.assertTrue(shown)
+        self.assertLessEqual(set(shown), lessons)
+        self.assertLessEqual(len(context), MAX_CONTEXT_CHARS)
+
+    def test_lessons_about_the_prompt_win_when_room_is_short(self):
+        context = self.brief("npm run import says REDIS_URL is not defined for the supplier price imports")
+        self.assertEqual(context.count("REDIS_URL is not defined"), 2)  # a dead end, kept in both retros
+
+    def test_says_where_the_rest_is(self):
+        longer = IMPORT_BODY.replace("## Reusable", "- Another thing that did not work at all.\n" * 9 + "\n## Reusable")
+        write_retro(Retro("prices1", "Add nightly supplier price imports", "~/p", "", ("imports",), longer), self.folder)
+        self.assertIn(str(self.folder / "prices1.md"), self.brief("add nightly supplier price imports"))
+
+    def test_a_retro_that_fits_has_no_pointer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_retro(Retro("m1", "Restyle a side menu to match the settings pages", "~/p", "", ("ui",), BODY), Path(tmp))
+            context = _context(run_hook(_payload(MENU_PROMPT), Path(tmp), {}))
+        self.assertIn("Worked after reusing the shared list component.", context)
+        self.assertNotIn("m1.md", context)
+
+
 if __name__ == "__main__":
     unittest.main()
