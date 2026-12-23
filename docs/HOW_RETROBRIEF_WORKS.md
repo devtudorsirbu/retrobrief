@@ -119,9 +119,18 @@ Retrobrief keeps it, labelled `SUMMARY`, so the model doesn't read it as your wo
 
 **Redaction** means replacing sensitive text with a placeholder before it leaves your
 machine. `sk-ant-api03-…` becomes `[REDACTED]`, and `you@example.com` becomes
-`[EMAIL]`. Retrobrief uses regular expressions that match common secret shapes: API key
-prefixes, `Bearer` headers, `password=…`, `"apiKey": "…"`, database URLs with
-passwords, private key blocks, and JWTs.
+`[EMAIL]`. Retrobrief uses regular expressions that match common secret shapes:
+
+- tokens with a known start, such as those of GitHub, GitLab, Stripe, Slack, Google or Supabase, and JWTs
+- `Authorization` headers, cookies and private key blocks
+- names that say "secret": `password=…`, `"apiKey": "…"`, `ENCRYPTION_KEY=…`
+- passwords in commands: `curl -u name:…`, `--password …`, `--token …`, `sshpass -p …`
+- addresses that hold a secret: `postgres://name:…@host`, Slack and Discord webhooks, `?key=…`
+- "the password is …" in a sentence, if the value has a digit or a symbol
+
+Hiding too much hurts as well, because a retro needs the exact command. So `$DEPLOY_TOKEN` stays, since
+it only says where the secret is kept, and so do "basic functionality" and "the password is required".
+The reply of the model is checked in the same way before it is saved.
 
 Redaction by pattern is a **safety net, not a guarantee**. A secret with an unusual
 shape can still get through.
@@ -315,7 +324,7 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | File | Lines | Job |
 |---|---|---|
 | `retrobrief/transcript.py` | 161 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
-| `retrobrief/redact.py` | 44 | Regex-based removal of secrets and emails |
+| `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |

@@ -211,8 +211,8 @@ adapters for their session files and hooks are possible. Contributions are welco
    and the text Claude Code adds to your turn (reminders, background-task notices, browser and
    IDE context). Mark Claude Code's summaries after compacting, so the model doesn't read them
    as your words.
-2. **Redact** (`retrobrief/redact.py`): remove API keys, tokens, passwords, private keys and email
-   addresses before anything leaves your machine.
+2. **Redact** (`retrobrief/redact.py`): remove API keys, tokens, passwords, cookies, private keys and
+   email addresses before anything leaves your machine.
 3. **Condense** (`retrobrief/digest.py`): shorten long outputs. If the session is still too long,
    keep its start and end and drop the middle.
 4. **Write** (`retrobrief/retro.py`): ask the model for a retro in a fixed format, and save it
