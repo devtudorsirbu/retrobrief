@@ -603,11 +603,12 @@ retros there are enough to count them.
 **What it costs.** A new task typed as a short follow-up needs more in common with a retro. And the
 labels are few: 41 notes, most of them rated by Claude, from one repo.
 
-### The right note, but not in the first three
+### The order of the offers
 
 In the first real session with the hook on, a task about one page was offered three notes that
-only mention that page. The library held a retro about exactly that page, and it was left out.
-Two things can cause this:
+only mention that page, and not the retro about it. The order looked like the cause, but it wasn't:
+given the same prompt again, the same version did offer that retro, second of three. Why the session
+didn't get it is still open. Looking into the order did show two weaknesses:
 
 - **Ties.** The strength counts a word once, so every retro that mentions the checkout page
   scored the same, and the file name decided which three were offered.
@@ -616,7 +617,9 @@ Two things can cause this:
 
 Now BM25 decides the order, so a retro that uses the topic word often comes first. In that order an
 everyday word counts at most half as much as any topic word. The strength still decides which retros
-may fit, so the number of prompts with an offer stays the same.
+may fit, so the number of prompts with an offer hardly changes: on the real repo it went from 286 to
+287 of 1,500, and all 6 helpful notes are still offered. There, 48 prompts got a different set of
+notes. Whether those sets are better has not been judged yet.
 
 | Four invented projects, 78 prompts that need a note | Before | After |
 |---|---|---|
@@ -625,7 +628,7 @@ may fit, so the number of prompts with an offer stays the same.
 | Right note offered, all 22 retros in one library | 65 | 67 |
 | Right note first, all 22 retros in one library | 45 | 50 |
 
-Ordering by topic words alone was tried first. It fixed the same case, but in the larger library it
+Ordering by topic words alone was tried first. It fixed both weaknesses, but in the larger library it
 offered the right note 62 times instead of 65.
 
 ### Other limits
