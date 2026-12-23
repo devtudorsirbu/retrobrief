@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import shutil
 import statistics
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -41,7 +43,7 @@ from retrobrief.search import search  # noqa: E402
 from retrobrief.transcript import _events_from_user, load_session  # noqa: E402
 
 NEAR_MISS = 0.10  # below MIN_STRENGTH but above this: worth asking whether the hook missed it
-MAX_BRIEFINGS_TO_RATE, MAX_MISSES_TO_RATE = 12, 8
+MAX_BRIEFINGS_TO_RATE, MAX_MISSES_TO_RATE = 20, 8
 PARALLEL_CALLS = 4
 TAIL_BYTES = 256 * 1024
 TIMESTAMP = re.compile(r'"timestamp"\s*:\s*"([^"]+)"')
@@ -180,9 +182,15 @@ def tips(retros: Path, retro_id: str) -> str:
 
 
 def rate(items: list[dict], limit: int, question: str, retros: Path) -> None:
-    """Ask about each item; store "useful": True or False. Skipped items stay unrated."""
-    for number, item in enumerate(items[:limit], 1):
-        print(f"\n{number}/{min(len(items), limit)}  You typed: {short(item['prompt'], 220)}")
+    """Ask about a random sample; store "useful": True or False. Skipped items stay unrated.
+
+    Random order, so the sample is fair even if you stop early. In time order, the first items
+    all come from when the library held only a retro or two. The seed keeps the order the same
+    on every run.
+    """
+    sample = random.Random(0).sample(items, min(len(items), limit))
+    for number, item in enumerate(sample, 1):
+        print(f"\n{number}/{len(sample)}  You typed: {short(item['prompt'], 220)}")
         print(f"     Retro: {item['title']} (strength {item['strength']})")
         # For a briefing, show exactly what Claude would get, cut short or not.
         print("\n".join("     " + line for line in item["shown"].splitlines()) if "shown" in item else tips(retros, item["retro"]))
@@ -208,6 +216,11 @@ def hook_ms(retros: Path) -> float:
 def tally(items: list[dict]) -> str:
     rated = [i["useful"] for i in items if "useful" in i]
     return f"{sum(rated)} of {len(rated)} rated" if rated else "not rated"
+
+
+def most_shown(briefings: list[dict]) -> int:
+    """A high share means one broad retro matches too many prompts."""
+    return max(Counter(b["retro"] for b in briefings).values(), default=0)
 
 
 def main() -> None:
@@ -258,6 +271,7 @@ def main() -> None:
         f"Prompts replayed: {count}",
         f"Briefings given: {len(briefings)}, in {sessions_briefed} sessions",
         f"Helpful briefings: {tally(briefings)}",
+        f"Briefings that came from the most-shown retro: {most_shown(briefings)} of {len(briefings)}",
         f"Briefings cut short by the length limit: {sum(b['cut_short'] for b in briefings)} of {len(briefings)}",
         f"Near misses it should have shown: {tally(misses)} ({len(misses)} found)",
         f"Hook time per prompt: {hook_ms(retros):.0f} ms",
