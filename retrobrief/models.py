@@ -16,6 +16,10 @@ CLAUDE_TIMEOUT_SECONDS = 300
 GLM_TIMEOUT_SECONDS = 300
 GLM_URL = "https://api.z.ai/api/paas/v4/chat/completions"
 GLM_MAX_TOKENS = 4000
+# Without these, every call also loads Claude Code's own instructions and the person's plugins,
+# skills and connectors: 61,000 tokens in one setup, against 1,300 with them. Safe mode keeps the
+# login and model settings. (--bare is as small, but doesn't work with a Claude subscription.)
+LEAN_FLAGS = ["--safe-mode", "--system-prompt", "You write exactly what you are asked for, with no comments around it."]
 DEFAULT_MODELS = {"claude": "sonnet", "glm": "glm-5.3"}
 
 
@@ -23,15 +27,20 @@ def claude_model(model: str) -> Model:
     if not shutil.which("claude"):
         raise RuntimeError("The 'claude' command was not found. Install Claude Code or use --provider glm.")
 
-    def complete(prompt: str) -> str:
+    def run(prompt: str, flags: list[str]) -> subprocess.CompletedProcess:
         command = ["claude", "-p", "--no-session-persistence", "--tools", "", "--model", model, "--output-format", "text"]
         env = {**os.environ, CHILD_ENV: "1"}  # Retrobrief's own hook stays quiet in this child session
         try:
-            done = subprocess.run(
-                command, input=prompt, capture_output=True, text=True, timeout=CLAUDE_TIMEOUT_SECONDS, env=env
+            return subprocess.run(
+                command + flags, input=prompt, capture_output=True, text=True, timeout=CLAUDE_TIMEOUT_SECONDS, env=env
             )
         except subprocess.TimeoutExpired as error:
             raise RuntimeError(f"Claude did not answer within {CLAUDE_TIMEOUT_SECONDS} seconds.") from error
+
+    def complete(prompt: str) -> str:
+        done = run(prompt, LEAN_FLAGS)
+        if done.returncode != 0 and "unknown option" in done.stderr:  # an older Claude Code: the call only costs more
+            done = run(prompt, [])
         if done.returncode != 0:
             raise RuntimeError(f"Claude failed (exit {done.returncode}): {done.stderr.strip()[:500]}")
         return done.stdout

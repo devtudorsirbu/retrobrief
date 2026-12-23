@@ -1,8 +1,12 @@
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from retrobrief import models
 from retrobrief.digest import build_digest
+from retrobrief.hook import CHILD_ENV
 from retrobrief.retro import Retro, make_retro, read_retro, write_retro
 from retrobrief.transcript import Event, Session, load_session
 
@@ -124,16 +128,32 @@ class RetroSafetyTest(unittest.TestCase):
 
 
 class ClaudeModelTest(unittest.TestCase):
-    def test_marks_its_own_claude_calls_so_the_hook_skips_them(self):
-        import subprocess
-        from unittest import mock
-        from retrobrief import models
-        from retrobrief.hook import CHILD_ENV
-        done = subprocess.CompletedProcess([], 0, stdout="ok", stderr="")
+    def ask(self, *replies: subprocess.CompletedProcess) -> tuple[str, list]:
+        """Ask the model with these replies from the claude command. Returns the answer and the calls made."""
         with mock.patch.object(models.shutil, "which", return_value="/bin/claude"), \
-             mock.patch.object(models.subprocess, "run", return_value=done) as run:
-            models.claude_model("sonnet")("prompt")
-        self.assertEqual(run.call_args.kwargs["env"][CHILD_ENV], "1")
+             mock.patch.object(models.subprocess, "run", side_effect=replies) as run:
+            return models.claude_model("sonnet")("prompt"), run.call_args_list
+
+    def test_marks_its_own_claude_calls_so_the_hook_skips_them(self):
+        _, calls = self.ask(subprocess.CompletedProcess([], 0, stdout="ok", stderr=""))
+        self.assertEqual(calls[0].kwargs["env"][CHILD_ENV], "1")
+
+    def test_leaves_out_what_the_call_does_not_need(self):
+        _, calls = self.ask(subprocess.CompletedProcess([], 0, stdout="ok", stderr=""))
+        self.assertEqual(len(calls), 1)
+        self.assertIn("--safe-mode", calls[0].args[0])
+
+    def test_an_older_claude_code_without_those_options_still_works(self):
+        answer, calls = self.ask(
+            subprocess.CompletedProcess([], 1, stdout="", stderr="error: unknown option '--safe-mode'"),
+            subprocess.CompletedProcess([], 0, stdout="ok", stderr=""))
+        self.assertEqual(answer, "ok")
+        self.assertNotIn("--safe-mode", calls[1].args[0])
+        self.assertEqual(calls[1].kwargs["env"][CHILD_ENV], "1")
+
+    def test_other_errors_are_not_tried_again(self):
+        with self.assertRaisesRegex(RuntimeError, "usage limit"):
+            self.ask(subprocess.CompletedProcess([], 1, stdout="", stderr="usage limit reached"))
 
 
 if __name__ == "__main__":

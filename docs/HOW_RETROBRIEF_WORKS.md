@@ -226,10 +226,16 @@ AGENT: Fixed: the token header name changed in the merge.
 ```
 
 **Step 3. Ask the model** (`retro.py`, `models.py`). The prompt template plus this log
-goes to `claude -p --no-session-persistence --tools ""`:
+goes to `claude -p --no-session-persistence --tools "" --safe-mode --system-prompt "…"`:
 
 - `--tools ""` means the model can only write text; it cannot run commands or edit files.
 - `--no-session-persistence` means this call does not add a new session to your history.
+- `--safe-mode` keeps your login but leaves out plugins, skills, connectors and `CLAUDE.md`, and
+  `--system-prompt` replaces Claude Code's own long instructions. In one setup with many connectors,
+  three real retros took 53,000 tokens in total instead of 232,000, with the same sections and
+  much the same lessons. The cost fell less, by 17%, because the setup that was left out mostly came
+  from the prompt cache. An older Claude Code that doesn't know these options gets the call without
+  them.
 
 **Step 4. Parse the reply and save.** Retrobrief takes the `Title:` and `Tags:` lines out of
 the reply (it also accepts `**Title:**`, because models often add bold), keeps the rest
@@ -299,12 +305,12 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/redact.py` | 44 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
-| `retrobrief/models.py` | 71 | Call the model: `claude -p` (default) or the GLM HTTP API |
+| `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 226 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 121 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1092 | 110 tests, one file per module; run `python3 -m unittest` |
-| `baseline/run.py` | 407 | Replays your own prompts through the hook and asks if the notes help |
+| `tests/` | 1112 | 113 tests, one file per module; run `python3 -m unittest` |
+| `baseline/run.py` | 417 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
 | `.github/workflows/tests.yml` | 30 | Runs the tests on Python 3.10 to 3.14 on every push |

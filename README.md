@@ -213,7 +213,9 @@ adapters for their session files and hooks are possible. Contributions are welco
    [above](#automatic-briefings-claude-code-hook).
 
 With the default provider, Retrobrief runs `claude -p` with no tools and no session saving, so
-writing a retro never edits files or adds new sessions to your history.
+writing a retro never edits files or adds new sessions to your history. The call uses your
+normal login but leaves out your plugins, skills, connectors and `CLAUDE.md`, which a retro
+doesn't need.
 
 ## Privacy
 
