@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import shutil
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
@@ -44,16 +46,30 @@ Be specific and brief. Never include secrets, personal data or email addresses.
 
 Session title: {title}
 Project folder: {project}
-
+{earlier}
 Session log:
 {digest}
+"""
+
+# Added when the session went on after its retro was written. The log may leave out the middle of a long
+# session, and the person may have corrected the retro, so the model needs to see it.
+EARLIER = """
+This session already has a retro, but the session went on after it was written. The person may have \
+corrected it by hand. Write one new retro of the whole session: keep what still holds, change what the later \
+steps changed, and add what is new. Where the log and this retro disagree about the earlier steps, trust the retro.
+
+Earlier retro, "{title}":
+{body}
+
+End of the earlier retro.
 """
 
 # Also accepts Markdown styling such as "**Tags:** a, b".
 TAGS_LINE = re.compile(r"^\s*[*_]*tags[*_]*\s*:[*_]*\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 TITLE_LINE = re.compile(r"^\s*[*_]*title[*_]*\s*:[*_]*\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
-FRONT_MATTER_KEYS = ("session_id", "title", "project", "started", "tags")
+FRONT_MATTER_KEYS = ("session_id", "title", "project", "started", "ended", "tags")
+OLD_VERSIONS = "old"  # a folder inside the retros folder; search only looks at the retros folder itself
 
 
 @dataclass(frozen=True)
@@ -64,6 +80,7 @@ class Retro:
     started: str
     tags: tuple[str, ...]
     body: str
+    ended: str = ""  # the time of the last step it covers; empty in retros from before this was recorded
 
 
 def _take_line(pattern: re.Pattern[str], text: str) -> tuple[str, str]:
@@ -80,22 +97,31 @@ def _display_path(path: str) -> str:
     return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
-def make_retro(session: Session, model: Model) -> Retro:
+def make_retro(session: Session, model: Model, earlier: Retro | None = None) -> Retro:
+    """Write a retro of the session. With an earlier retro of the same session, bring that one up to date."""
     if not any(e.kind == "prompt" for e in session.events):
         raise ValueError(f"Session {session.id} has no user prompts to learn from.")
     title = redact(session.title)
     project = redact(_display_path(session.cwd))
-    prompt = PROMPT.format(title=title, project=project or "unknown", digest=build_digest(session))
+    known = EARLIER.format(title=redact(earlier.title), body=redact(earlier.body)) if earlier else ""
+    prompt = PROMPT.format(title=title, project=project or "unknown", earlier=known, digest=build_digest(session))
     reply = model(prompt)
     if not reply or not reply.strip():
         raise ValueError("The model returned an empty reply.")
     rest, tag_text = _take_line(TAGS_LINE, reply)
     rest, model_title = _take_line(TITLE_LINE, rest)
     tags = tuple(t.strip().lower() for t in tag_text.split(",") if t.strip())
-    return Retro(session.id, redact(model_title) or title, project, session.started, tags, rest.strip())
+    return Retro(session.id, redact(model_title) or title, project, session.started, tags, redact(rest.strip()), session.ended)
+
+
+def _keep_old_version(path: Path) -> None:
+    folder = path.parent / OLD_VERSIONS
+    folder.mkdir(exist_ok=True)
+    shutil.copy2(path, folder / f"{path.stem}-{datetime.now():%Y%m%d-%H%M%S-%f}.md")
 
 
 def write_retro(retro: Retro, folder: Path) -> Path:
+    """Save the retro. A version that is already there may hold corrections by hand, so it is kept in old/."""
     if not SAFE_ID.match(retro.session_id):
         raise ValueError(f"Refusing to save a retro with an unsafe id: {retro.session_id!r}")
     folder.mkdir(parents=True, exist_ok=True)
@@ -104,10 +130,13 @@ def write_retro(retro: Retro, folder: Path) -> Path:
         "title": retro.title.replace("\n", " "),
         "project": retro.project,
         "started": retro.started,
+        "ended": retro.ended,
         "tags": ", ".join(retro.tags),
     }
     front = "\n".join(f"{key}: {values[key]}" for key in FRONT_MATTER_KEYS)
     path = folder / f"{retro.session_id}.md"
+    if path.exists():
+        _keep_old_version(path)
     path.write_text(f"---\n{front}\n---\n\n{retro.body}\n", encoding="utf-8")
     return path
 
@@ -126,4 +155,5 @@ def read_retro(path: Path) -> Retro:
         values.get("started", ""),
         tags,
         body.strip(),
+        values.get("ended", ""),
     )

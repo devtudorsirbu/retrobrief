@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -6,6 +7,7 @@ import time
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 
 from retrobrief.cli import main
@@ -30,6 +32,7 @@ class CliCase(unittest.TestCase):
         self.old_env = {k: os.environ.get(k) for k in self.env}
         os.environ.update(self.env)
         self.model_calls = 0
+        self.prompts: list[str] = []
 
     def tearDown(self):
         for key, value in self.old_env.items():
@@ -42,6 +45,7 @@ class CliCase(unittest.TestCase):
     def _fake_factory(self, provider: str, model: str):
         def complete(prompt: str) -> str:
             self.model_calls += 1
+            self.prompts.append(prompt)
             return FAKE_REPLY
 
         return complete
@@ -51,6 +55,20 @@ class CliCase(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = main(list(args), model_factory=self._fake_factory)
         return code, out.getvalue(), err.getvalue()
+
+    def go_on(self, session_id: str = "abc123", steps: int = 4, when: float | None = None) -> None:
+        """Continue a session: add steps to its file, the way Claude Code does when you resume it."""
+        when = when or time.time() - 60 * 60
+        stamp = datetime.fromtimestamp(when, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        path = self.sessions / "-work-app" / f"{session_id}.jsonl"
+        with path.open("a") as handle:
+            for n in range(steps):
+                message = {"role": "user", "content": f"Also change the logout page, part {n}."}
+                handle.write("\n" + json.dumps({"type": "user", "timestamp": stamp, "message": message}))
+        os.utime(path, (when, when))
+
+    def old_versions(self) -> list[Path]:
+        return sorted((self.retros / "old").glob("*.md"))
 
 
 class CliTest(CliCase):
@@ -76,6 +94,46 @@ class CliTest(CliCase):
         self.assertEqual(self.model_calls, 1)
         self.run_cli("retro", "abc", "--force")
         self.assertEqual(self.model_calls, 2)
+
+    def test_retro_updates_a_session_that_went_on_and_keeps_corrections(self):
+        self.run_cli("retro", "abc")
+        file = self.retros / "abc123.md"
+        file.write_text(file.read_text().replace("Ran the login test", "Ran the SIGN-IN test"))  # corrected by hand
+        corrected = file.read_text()
+        self.go_on(steps=1)
+        code, out, _ = self.run_cli("retro", "abc")
+        self.assertEqual((code, self.model_calls), (0, 2))
+        self.assertIn("Ran the SIGN-IN test", self.prompts[1])  # the model sees the corrected retro
+        self.assertIn("Also change the logout page", self.prompts[1])
+        self.assertEqual([old.read_text() for old in self.old_versions()], [corrected])
+        code, out, _ = self.run_cli("retro", "abc")
+        self.assertIn("already exists", out)
+        self.assertEqual(self.model_calls, 2)
+
+    def test_force_starts_over_but_keeps_the_old_version(self):
+        self.run_cli("retro", "abc")
+        file = self.retros / "abc123.md"
+        file.write_text(file.read_text().replace("Ran the login test", "Ran the SIGN-IN test"))
+        self.run_cli("retro", "abc", "--force")
+        self.assertEqual(self.prompts[0], self.prompts[1])
+        self.assertIn("Ran the SIGN-IN test", self.old_versions()[0].read_text())
+
+    def test_old_versions_are_never_offered_or_found(self):
+        self.run_cli("retro", "abc")
+        self.run_cli("retro", "abc", "--force")
+        self.assertEqual(len(self.old_versions()), 1)
+        _, out, _ = self.run_cli("search", "login", "test")
+        self.assertEqual(out.count("Fix a login test"), 1)
+        _, out, _ = self.run_cli("brief", "the login test fails after a merge")
+        self.assertEqual(out.count("Fix a login test"), 1)
+
+    def test_list_marks_a_session_that_went_on(self):
+        self.assertTrue(self.run_cli("list")[1].startswith("  abc123"))
+        self.run_cli("retro", "abc")
+        self.go_on(steps=19)
+        self.assertTrue(self.run_cli("list")[1].startswith("✓ abc123"))
+        self.go_on(steps=1)
+        self.assertTrue(self.run_cli("list")[1].startswith("↻ abc123"))
 
     def test_retro_reports_an_unknown_session(self):
         code, _, err = self.run_cli("retro", "zzz")
@@ -232,6 +290,72 @@ class RetroNewTest(CliCase):
         self.assertTrue((self.retros / "abc123.md").exists())
         self.assertIn("noprompt", err)
         self.assertIn("Wrote 1 retro", out)
+
+    def test_updates_a_retro_when_the_session_went_on(self):
+        self.run_new("--yes")
+        self.go_on(steps=4)
+        code, out, _ = self.run_new("--yes")
+        self.assertEqual((code, self.model_calls), (0, 2))
+        self.assertIn("Will update 1 retro with claude", out)
+        self.assertIn("4 new steps since its retro", out)
+        self.assertIn("Updated 1 retro.", out)
+        self.run_new("--yes")
+        self.assertEqual(self.model_calls, 2)  # up to date again
+
+    def test_a_few_new_steps_are_not_worth_an_update(self):
+        self.run_new("--yes")
+        self.go_on(steps=2)
+        _, out, _ = self.run_new("--yes")
+        self.assertEqual(self.model_calls, 1)
+        self.assertIn("1 already have a retro", out)
+
+    def test_a_session_that_is_still_going_on_waits(self):
+        self.run_new("--yes")
+        self.go_on(when=time.time())
+        _, out, _ = self.run_new("--yes")
+        self.assertEqual(self.model_calls, 1)
+        self.assertIn("1 changed in the last 10 minutes", out)
+
+    def test_a_retro_from_before_this_was_recorded_goes_by_its_file_date(self):
+        self.run_new("--yes")
+        file = self.retros / "abc123.md"
+        file.write_text("".join(line for line in file.read_text().splitlines(True) if not line.startswith("ended:")))
+        self.go_on(when=HOUR_AGO)
+        os.utime(file, (HOUR_AGO + 60, HOUR_AGO + 60))  # written after the last step
+        self.run_new("--yes")
+        self.assertEqual(self.model_calls, 1)
+        os.utime(file, (HOUR_AGO - 60, HOUR_AGO - 60))  # written before the new steps
+        self.run_new("--yes")
+        self.assertEqual(self.model_calls, 2)
+
+    def test_new_and_resumed_sessions_together(self):
+        self.run_new("--yes")
+        self.go_on()
+        self.add_session("def456")
+        _, out, _ = self.run_new("--yes")
+        self.assertIn("Will write 1 retro and update 1 with claude", out)
+        self.assertIn("2 model calls", out)
+        self.assertIn("Wrote 1 retro and updated 1.", out)
+
+    def test_a_failed_update_keeps_the_retro(self):
+        self.run_new("--yes")
+        before = (self.retros / "abc123.md").read_text()
+        self.go_on()
+        with unittest.mock.patch("tests.test_cli.FAKE_REPLY", ""):
+            code, _, err = self.run_new("--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("abc123 failed", err)
+        self.assertEqual((self.retros / "abc123.md").read_text(), before)
+        self.assertEqual(self.old_versions(), [])
+
+    def test_leaves_a_file_it_cannot_read_alone(self):
+        self.retros.mkdir()
+        (self.retros / "abc123.md").write_text("my own notes")
+        self.go_on()
+        code, _, _ = self.run_new("--yes")
+        self.assertEqual((code, self.model_calls), (0, 0))
+        self.assertEqual(self.run_cli("list")[0], 0)
+        self.assertEqual((self.retros / "abc123.md").read_text(), "my own notes")
 
     def test_needs_either_a_session_or_new(self):
         code, _, err = self.run_cli("retro")

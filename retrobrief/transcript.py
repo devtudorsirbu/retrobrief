@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +32,7 @@ class Event:
     kind: str  # "prompt", "say", "tool", "result", or "summary" (Claude Code's summary after compacting)
     text: str
     is_error: bool = False
+    time: str = field(default="", compare=False)  # like "2026-12-01T10:00:00.000Z", so it sorts as text
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,11 @@ class Session:
     started: str
     events: tuple[Event, ...] = field(default_factory=tuple)
     bad_lines: int = 0
+
+    @property
+    def ended(self) -> str:
+        """The time of the last step."""
+        return max((event.time for event in self.events), default="")
 
 
 def _text(value: Any) -> str:
@@ -150,7 +156,8 @@ def load_session(path: Path) -> Session:
                 continue
             meta["cwd"] = meta["cwd"] or _text(record.get("cwd"))
             meta["started"] = meta["started"] or _text(record.get("timestamp"))
-            events.extend(_events_from_user(record) if kind == "user" else _events_from_assistant(record))
+            found = _events_from_user(record) if kind == "user" else _events_from_assistant(record)
+            events.extend(replace(event, time=_text(record.get("timestamp"))) for event in found)
     return Session(
         id=Path(path).stem,
         title=meta["title"] or _first_prompt_title(events),

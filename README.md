@@ -40,7 +40,7 @@ without installing.
 ## Quick start
 
 ```bash
-retrobrief list                                     # recent sessions; ✓ = has a retro
+retrobrief list                                     # recent sessions; ✓ = has a retro, ↻ = went on after it
 retrobrief retro 3f2a9c1e                           # write a retro of one session
 retrobrief retro --new                              # retros for your 5 newest finished sessions
 retrobrief brief "the login test fails after a merge"   # see the notes Claude would be offered
@@ -64,8 +64,13 @@ Will write 2 retros with claude (sonnet), 2 model calls:
 Continue? [y/N]
 ```
 
-It skips sessions that already have a retro, sessions under 20 steps, and sessions changed
-in the last 10 minutes, which may still be running.
+It skips sessions under 20 steps, and sessions changed in the last 10 minutes, which may still be
+running. A session that already has a retro is skipped too, unless you went on with it for 20 steps or
+more. Then the retro is brought up to date.
+
+**Your corrections are kept.** An update starts from the retro as it is now, with any changes you made
+by hand. The version before it is saved in the `old` folder next to your retros, which Claude is never
+offered.
 
 ## Example
 
@@ -99,10 +104,10 @@ No retro matches this task.
 | `list` | `--limit N` | how many sessions to show (default 20) |
 | `retro` | `--provider claude\|glm` | which model to use (default `claude`) |
 | `retro` | `--model NAME` | model name (default `sonnet` for Claude, `glm-5.3` for GLM) |
-| `retro` | `--force` | rewrite a retro that already exists |
-| `retro` | `--new` | write retros for recent finished sessions that don't have one |
+| `retro` | `--force` | rewrite a retro from scratch, without looking at the one you have |
+| `retro` | `--new` | write retros for recent finished sessions without one, and update those of sessions you went on with |
 | `retro` | `--limit N` | with `--new`: at most N retros (default 5) |
-| `retro` | `--min-steps N` | with `--new`: skip sessions with fewer steps (default 20) |
+| `retro` | `--min-steps N` | with `--new`: skip sessions with fewer steps, or fewer new steps since their retro (default 20) |
 | `retro` | `--yes` | with `--new`: don't ask before calling the model |
 | `search` | `--limit N` | how many results (default 5) |
 
@@ -216,7 +221,7 @@ adapters for their session files and hooks are possible. Contributions are welco
 3. **Condense** (`retrobrief/digest.py`): shorten long outputs. If the session is still too long,
    keep its start and end and drop the middle.
 4. **Write** (`retrobrief/retro.py`): ask the model for a retro in a fixed format, and save it
-   as Markdown with a small header (session id, title, project, date, tags).
+   as Markdown with a small header (session id, title, project, first and last step, tags).
 5. **Search** (`retrobrief/search.py`): rank retros with BM25, with title and tag matches
    weighted above the body. Forms of one word ("fail", "fails", "failed", "failing") count
    as the same word. The hook matches your prompts in its own way, described
@@ -233,7 +238,8 @@ doesn't need.
   retro before you share it.
 - `--provider claude` sends the condensed log to Anthropic through your own Claude Code login.
   `--provider glm` sends it to Z.ai.
-- Retros are plain files in `RETROBRIEF_HOME`. Delete them whenever you like.
+- Retros are plain files in `RETROBRIEF_HOME`, with earlier versions in its `old` folder. Delete them
+  whenever you like.
 
 ## Tests
 

@@ -260,6 +260,7 @@ session_id: abc123
 title: Fix a login test broken by a merge
 project: /work/app
 started: 2026-12-01T10:00:00.000Z
+ended: 2026-12-01T10:00:09.000Z
 tags: testing, auth, merge
 ---
 
@@ -269,6 +270,17 @@ tags: testing, auth, merge
 
 The part between the `---` lines is **front matter**: small key–value fields that
 `read_retro` reads back without parsing the body.
+
+**When you go on with a session.** Claude Code adds the new steps to the same transcript file, so the
+retro no longer tells the whole story. `ended` is the time of the last step the retro covers, and
+every step after it is new. (Retros from before `ended` existed go by the date of their file.) With
+20 new steps or more, `retro --new` updates the retro, and `list` marks the session with ↻.
+`retro <session>` updates it after any new step.
+
+An update isn't a rewrite from scratch, for two reasons. You may have corrected the retro by hand, and
+the log of a long session leaves out its middle. So the model gets the earlier retro along with the
+log, and is told to trust it on the earlier steps. The earlier version is also saved in the `old`
+folder. If the model call fails, nothing changes.
 
 ---
 
@@ -323,15 +335,15 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 161 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 168 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
-| `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
+| `retrobrief/retro.py` | 159 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
-| `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1311 | 134 tests, one file per module; run `python3 -m unittest` |
+| `retrobrief/cli.py` | 300 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
+| `tests/` | 1573 | 154 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

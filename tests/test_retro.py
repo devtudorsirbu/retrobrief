@@ -89,6 +89,11 @@ class RetroTest(unittest.TestCase):
             self.assertEqual(path.name, "abc123.md")
             self.assertEqual(read_retro(path), self.retro)
 
+    def test_remembers_how_far_into_the_session_it_goes(self):
+        retro = make_retro(load_session(FIXTURE), lambda prompt: FAKE_REPLY)
+        self.assertEqual(retro.ended, load_session(FIXTURE).ended)
+        self.assertGreater(retro.ended, retro.started)
+
     def test_rejects_an_empty_model_reply(self):
         with self.assertRaises(ValueError):
             make_retro(self.session, lambda prompt: "   ")
@@ -111,6 +116,16 @@ class RetroSafetyTest(unittest.TestCase):
         self.assertNotIn(home, prompts[0])
         self.assertNotIn("abcdefghijklmnop", book.title)
         self.assertEqual(book.project, "~/work/app")
+
+    def test_redacts_what_the_model_writes_and_the_earlier_retro(self):
+        # The log can hold a password in a shape redaction misses, and the model may write it out plainly.
+        reply = FAKE_REPLY.replace("- None.", "- Signing in failed until password=Hunter22 was reset.")
+        first = make_retro(load_session(FIXTURE), lambda prompt: reply)
+        self.assertNotIn("Hunter22", first.body)
+        prompts = []
+        earlier = Retro("abc123", "Old title", "~/p", "", (), "## Dead ends\n- password=Hunter22 was wrong.")
+        make_retro(load_session(FIXTURE), lambda prompt: prompts.append(prompt) or FAKE_REPLY, earlier)
+        self.assertIn("## Dead ends\n- password=[REDACTED] was wrong.", prompts[0])
 
     def test_reads_markdown_styled_title_and_tags(self):
         reply = FAKE_REPLY.replace("Title: Fix a login test broken by a merge", "**Title:** Fix a login test")

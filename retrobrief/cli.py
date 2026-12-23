@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -50,6 +51,32 @@ def _find_session(prefix: str) -> Path:
     return matches[0]
 
 
+def _retro_file(session_id: str) -> Path:
+    return retros_dir() / f"{session_id}.md"
+
+
+def _changed(path: Path) -> str:
+    """When a file last changed, written the way transcripts write times."""
+    changed = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+    return changed.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _covers_until(retro_file: Path) -> str:
+    """The time of the last step a retro covers. Older retros don't say, so there it is the file's date."""
+    return read_retro(retro_file).ended or _changed(retro_file)
+
+
+def _steps_since_retro(path: Path, session: Session | None = None) -> int:
+    """How many steps a session took after its retro was written. A retro that can't be read is left alone: 0."""
+    try:
+        covered = _covers_until(_retro_file(path.stem))
+    except ValueError:
+        return 0
+    if _changed(path) <= covered:
+        return 0
+    return sum(event.time > covered for event in (session or load_session(path)).events)
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     shown = 0
     for path in _session_files():
@@ -58,7 +85,9 @@ def cmd_list(args: argparse.Namespace) -> int:
         session = load_session(path)
         if not session.events:
             continue
-        mark = "✓" if (retros_dir() / f"{session.id}.md").exists() else " "
+        mark = " "
+        if _retro_file(session.id).exists():
+            mark = "↻" if _steps_since_retro(path, session) >= DEFAULT_MIN_STEPS else "✓"
         project = Path(session.cwd).name if session.cwd else path.parent.name
         print(f"{mark} {session.id[:8]}  {session.started[:10]}  {len(session.events):>5} steps  {project[:16]:<16}  {session.title}")
         shown += 1
@@ -69,15 +98,21 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def _sessions_needing_retros(limit: int, min_steps: int) -> tuple[list[Session], dict[str, int]]:
-    """The newest finished sessions without a retro, and how many were skipped for each reason."""
-    chosen: list[Session] = []
+def _sessions_needing_retros(limit: int, min_steps: int) -> tuple[list[tuple[Session, int]], dict[str, int]]:
+    """The newest finished sessions that need a retro, and how many were skipped for each reason.
+
+    Each comes with its number of steps since its retro: 0 means it has none yet. A session that went on
+    after its retro needs an update once it has min_steps new steps, the same as for a new session.
+    """
+    chosen: list[tuple[Session, int]] = []
     skipped = {"have": 0, "short": 0, "running": 0}
     running_since = time.time() - IN_PROGRESS_SECONDS
     for path in _session_files():
         if len(chosen) >= limit:
             break
-        if (retros_dir() / f"{path.stem}.md").exists():
+        has_retro = _retro_file(path.stem).exists()
+        new_steps = _steps_since_retro(path) if has_retro else 0
+        if has_retro and new_steps < max(min_steps, 1):
             skipped["have"] += 1
         elif path.stat().st_mtime > running_since:
             skipped["running"] += 1
@@ -86,7 +121,7 @@ def _sessions_needing_retros(limit: int, min_steps: int) -> tuple[list[Session],
             if len(session.events) < min_steps:
                 skipped["short"] += 1
             else:
-                chosen.append(session)
+                chosen.append((session, new_steps))
     return chosen, skipped
 
 
@@ -102,6 +137,22 @@ def _confirm(question: str) -> bool:
     return False
 
 
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}{'' if number == 1 else 's'}"
+
+
+def _write_and_update(write: str, new: int, update: str, updates: int) -> str:
+    """Like "Wrote 2 retros", "Updated 1 retro" or "Wrote 2 retros and updated 1"."""
+    if not updates:
+        return f"{write} {_count(new, 'retro')}"
+    return f"{write} {_count(new, 'retro')} and {update} {updates}" if new else f"{update} {_count(updates, 'retro')}"
+
+
+def _update_or_make(session: Session, model: Model, update: bool) -> Path:
+    earlier = read_retro(_retro_file(session.id)) if update else None
+    return write_retro(make_retro(session, model, earlier), retros_dir())
+
+
 def _retro_new(args: argparse.Namespace, model_factory: ModelFactory) -> int:
     sessions, skipped = _sessions_needing_retros(args.limit, args.min_steps)
     reasons = [f"{skipped['have']} already have a retro", f"{skipped['short']} under {args.min_steps} steps",
@@ -113,23 +164,26 @@ def _retro_new(args: argparse.Namespace, model_factory: ModelFactory) -> int:
         print("No sessions need a retro.")
         return 0
     model_name = args.model or DEFAULT_MODELS[args.provider]
-    calls = f"{len(sessions)} model call{'s' if len(sessions) != 1 else ''}"
-    print(f"Will write {len(sessions)} retro{'s' if len(sessions) != 1 else ''} with {args.provider} ({model_name}), {calls}:")
-    for session in sessions:
-        print(f"  {session.id[:8]}  {len(session.events):>5} steps  {session.title}")
+    updates = sum(new_steps > 0 for _, new_steps in sessions)
+    plan = _write_and_update("write", len(sessions) - updates, "update", updates)
+    print(f"Will {plan} with {args.provider} ({model_name}), {_count(len(sessions), 'model call')}:")
+    for session, new_steps in sessions:
+        since = f"  ({_count(new_steps, 'new step')} since its retro)" if new_steps else ""
+        print(f"  {session.id[:8]}  {len(session.events):>5} steps  {session.title}{since}")
     if not args.yes and not _confirm("Continue? [y/N] "):
         return 0
     model = model_factory(args.provider, args.model)
-    written, failed = 0, 0
-    for session in sessions:
+    written, updated, failed = 0, 0, 0
+    for session, new_steps in sessions:
         print(f"Reading '{session.title}' ({len(session.events)} steps)…", file=sys.stderr)
         try:
-            print(f"Saved {write_retro(make_retro(session, model), retros_dir())}")
-            written += 1
+            print(f"Saved {_update_or_make(session, model, new_steps > 0)}")
+            written, updated = (written, updated + 1) if new_steps else (written + 1, updated)
         except (ValueError, RuntimeError, OSError) as error:
             print(f"retrobrief: {session.id[:8]} failed: {error}", file=sys.stderr)
             failed += 1
-    print(f"Wrote {written} retro{'s' if written != 1 else ''}" + (f", {failed} failed." if failed else "."))
+    done = _write_and_update("wrote", written, "updated", updated)
+    print(done[0].upper() + done[1:] + (f", {failed} failed." if failed else "."))
     return 1 if failed else 0
 
 
@@ -141,14 +195,15 @@ def cmd_retro(args: argparse.Namespace, model_factory: ModelFactory) -> int:
     if args.new:
         return _retro_new(args, model_factory)
     path = _find_session(args.session)
-    target = retros_dir() / f"{path.stem}.md"
-    if target.exists() and not args.force:
+    target = _retro_file(path.stem)
+    session = load_session(path)
+    update = target.exists() and not args.force
+    if update and not (new_steps := _steps_since_retro(path, session)):
         print(f"Retro already exists: {target} (use --force to rewrite it)")
         return 0
-    session = load_session(path)
-    print(f"Reading '{session.title}' ({len(session.events)} steps) with {args.provider}…", file=sys.stderr)
-    retro = make_retro(session, model_factory(args.provider, args.model))
-    print(f"Saved {write_retro(retro, retros_dir())}")
+    since = f", {new_steps} new since its retro" if update else ""
+    print(f"Reading '{session.title}' ({len(session.events)} steps{since}) with {args.provider}…", file=sys.stderr)
+    print(f"Saved {_update_or_make(session, model_factory(args.provider, args.model), update)}")
     return 0
 
 
@@ -197,12 +252,12 @@ def cmd_hook() -> int:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="retrobrief", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    listing = sub.add_parser("list", help="list recent Claude Code sessions (✓ = has a retro)")
+    listing = sub.add_parser("list", help="list recent Claude Code sessions (✓ = has a retro, ↻ = went on after it)")
     listing.add_argument("--project", help="only folders whose name contains this text")
     listing.add_argument("--limit", type=int, default=20)
     retro = sub.add_parser("retro", help="write a retro of a finished session")
     retro.add_argument("session", nargs="?", help="session id or its first characters")
-    retro.add_argument("--new", action="store_true", help="write retros for recent sessions that don't have one")
+    retro.add_argument("--new", action="store_true", help="write retros for recent sessions without one, and update those of sessions that went on")
     retro.add_argument("--limit", type=int, default=DEFAULT_NEW_LIMIT,
                        help=f"with --new: at most this many retros (default {DEFAULT_NEW_LIMIT})")
     retro.add_argument("--min-steps", type=int, default=DEFAULT_MIN_STEPS,
@@ -210,7 +265,7 @@ def _parser() -> argparse.ArgumentParser:
     retro.add_argument("--yes", action="store_true", help="with --new: don't ask before calling the model")
     retro.add_argument("--provider", choices=sorted(DEFAULT_MODELS), default="claude")
     retro.add_argument("--model", help="model name (default: sonnet for claude, glm-5.3 for glm)")
-    retro.add_argument("--force", action="store_true", help="rewrite an existing retro")
+    retro.add_argument("--force", action="store_true", help="rewrite an existing retro from scratch")
     brief = sub.add_parser("brief", help="print the notes Claude would be offered for a task")
     brief.add_argument("task", nargs="+", help="the task, as you would type it to Claude")
     find = sub.add_parser("search", help="search your retros")
