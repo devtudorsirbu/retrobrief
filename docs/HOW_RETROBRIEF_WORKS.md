@@ -301,7 +301,7 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 158 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 161 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 44 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 129 | Prompt template, reply parsing, save/load Markdown with front matter |
@@ -309,7 +309,7 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/search.py` | 226 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 121 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 245 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1112 | 113 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 1123 | 114 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 417 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -50,6 +51,16 @@ class LoadSessionTest(unittest.TestCase):
             self.assertEqual(load_session(tmp).title, "The login test fails after the merge. Fix it.")
         finally:
             tmp.unlink()
+
+    def test_title_skips_the_browser_instructions(self):
+        intro = "# Claude in Chrome browser automation You have access to browser automation tools"
+        records = [{"type": "custom-title", "customTitle": intro + "…"},
+                   {"type": "user", "message": {"role": "user", "content": intro}},
+                   {"type": "user", "message": {"role": "user", "content": "Fix the signup page."}}]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "chrome.jsonl"
+            path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+            self.assertEqual(load_session(path).title, "Fix the signup page.")
 
     def test_falls_back_to_first_prompt_when_no_title(self):
         lines = FIXTURE.read_text().splitlines()[1:]

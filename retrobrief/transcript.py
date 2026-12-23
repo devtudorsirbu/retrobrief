@@ -23,6 +23,8 @@ INJECTED_TAGS = (
 )
 # (?![\w-]) ends the tag name without backtracking into it, which \b would do on "artifact-…".
 INJECTED_BLOCK = re.compile(rf"\s*<({'|'.join(INJECTED_TAGS)})(?![\w-])[^>]*>.*?</\1>", re.DOTALL)
+# Titles that start like this are Claude Code's own text: the app can name a session after its browser instructions.
+NOT_A_TITLE = ("<", "# Claude in Chrome browser automation")
 
 
 @dataclass(frozen=True)
@@ -113,7 +115,7 @@ def _events_from_assistant(record: dict) -> list[Event]:
 
 def _first_prompt_title(events: list[Event]) -> str:
     for event in events:
-        if event.kind == "prompt" and not event.text.startswith("<"):
+        if event.kind == "prompt" and not event.text.startswith(NOT_A_TITLE):
             line = event.text.splitlines()[0]
             return line if len(line) <= TITLE_MAX_CHARS else line[: TITLE_MAX_CHARS - 1] + "…"
     return "(untitled session)"
@@ -141,8 +143,9 @@ def load_session(path: Path) -> Session:
                 bad_lines += 1
                 continue
             kind = record.get("type")
-            if kind == "custom-title" and _text(record.get("customTitle")):
-                meta["title"] = _text(record.get("customTitle"))
+            title = _text(record.get("customTitle")) if kind == "custom-title" else ""
+            if title and not title.startswith(NOT_A_TITLE):
+                meta["title"] = title
             if record.get("isSidechain") or kind not in ("user", "assistant"):
                 continue
             meta["cwd"] = meta["cwd"] or _text(record.get("cwd"))
