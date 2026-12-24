@@ -34,7 +34,8 @@ settings when they matter.
 
 ## Dead ends
 A bulleted list of what failed or wasted time. For each one, give the cause, and the fix or what to do \
-instead. If the log doesn't show the cause, say so. Write "- None." if there were none.
+instead. Quote the error code or the main words of the error exactly, because the next agent may search \
+for them. If the log doesn't show the cause, say so. Write "- None." if there were none.
 
 ## Reusable tips
 Up to eight bullets, or twelve if the log says it is a long session, the most useful first. Begin with what the session found out about this project that \
@@ -48,7 +49,8 @@ Tags: 3 to 6 lowercase comma-separated topic tags
 
 Be specific and brief. Claim only what the log shows: if two of five pages were tested, don't write that the \
 pages were tested. Where the log says that steps are left out, don't guess what happened there: give a \
-command as one that works only if the log shows that it did. A setting outside the code, such as one on a website, may have changed since: write that \
+command as one that works only if the log shows that it did. Write a name, such as a function or a setting, \
+only if the log shows all of it. A setting outside the code, such as one on a website, may have changed since: write that \
 it was so at the time. Never include secrets, personal data or email addresses.
 
 Session title: {title}

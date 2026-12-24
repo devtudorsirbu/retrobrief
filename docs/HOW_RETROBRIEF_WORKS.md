@@ -219,6 +219,11 @@ report. Claude Code marks finished answers (`"stop_reason": "end_turn"`), so Ret
 To measure it, every second message was taken out of the other session. Of the 25 corrections, 18 are then in the
 log instead of 10.
 
+A session of 4,138 steps was the next test. Of five lessons, its retro had three in full and two in part, and one
+line named a function that doesn't exist. The log had cut the name in two, and the model guessed the rest. Texts
+are now cut between words, and the model is told to leave out a name it can't see in full. It is also told to
+quote error codes exactly, because the search needs them: the retro described an error but left out its code.
+
 **Room matters as well.** In the earlier test, a log of 150,000 characters had 42 of the 94, and one of
 240,000 had 53. A retro of a very long session will miss things as long as its log has 90,000.
 
@@ -416,13 +421,13 @@ received a Retrobrief note, quoted its first line and the right retro title.
 |---|---|---|
 | `retrobrief/transcript.py` | 219 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
-| `retrobrief/digest.py` | 234 | Label, shorten and budget the events into one text log |
-| `retrobrief/retro.py` | 167 | Prompt template, reply parsing, save/load Markdown with front matter |
+| `retrobrief/digest.py` | 241 | Label, shorten and budget the events into one text log |
+| `retrobrief/retro.py` | 169 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 328 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1936 | 189 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 1950 | 191 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

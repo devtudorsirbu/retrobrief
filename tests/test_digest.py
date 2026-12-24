@@ -105,6 +105,20 @@ class LongSessionTest(unittest.TestCase):
                 digest = build_digest(session(Event("prompt", "Fix the shop."), *self.events[:600], *events))
                 self.assertEqual(sum(f"THE CAUSE {number}:" in digest for number in range(20)), expected)
 
+    def test_never_cuts_a_name_in_two(self):
+        # From half a name, the model guesses the rest and writes down a name that doesn't exist.
+        for length in range(1, 60):
+            text = " ".join(f"{'a' * (n * length % 23)}updateCartTotal{n}End" for n in range(200))
+            digest = build_digest(session(Event("say", text), Event("prompt", "Go on."), Event("tool", f"Bash: {text}")))
+            self.assertIn(" […] ", digest)
+            names = [word for word in digest.split() if "a" in word.lower() and word not in ("AGENT:", "Bash:")]
+            self.assertLessEqual(set(names), set(text.split()))
+
+    def test_cuts_a_text_without_spaces(self):
+        digest = build_digest(session(Event("prompt", "x" * 5000)))
+        self.assertGreater(len(digest), 1900)
+        self.assertLessEqual(len(digest), 2010)
+
     def test_long_messages_get_shorter_before_any_is_left_out(self):
         events = [Event("prompt", f"Request {n}: " + "please " * 400) for n in range(100)]
         digest = build_digest(session(*events))

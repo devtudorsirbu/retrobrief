@@ -22,6 +22,7 @@ LABELS = {"prompt": "USER", "summary": "SUMMARY", "say": "AGENT", "tool": "TOOL"
 ASKED, RECAPS, REPORTED, FAILED, SAID, ENDS = 0.20, 0.30, 0.30, 0.10, 0.05, 0.05
 # A kind that doesn't fit in its room first gets shorter steps. Only if the shortest don't fit either are some left out.
 SCALES = (1, 0.8, 0.6, 0.45, 0.35, 0.25, 0.18, 0.125)
+WORD_MAX_CHARS = 60  # a longer word, such as a long address, may be cut in two
 MARK_ROOM = len("[… 9999 steps omitted …]\n")
 NOTE_ROOM = 90  # for the first line of a shortened log
 NEW_STEPS = "[The earlier retro was written here. The steps below are new.]"
@@ -63,7 +64,13 @@ def _shorten(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     half = (limit - len(" […] ")) // 2
-    return f"{text[:half]} […] {text[-half:]}"
+    start, end = text[:half], text[-half:]
+    # Cut between words. From half a name, the model guesses the rest and gets it wrong.
+    if not text[half].isspace() and (cut := re.search(r"\s\S*\Z", start[-WORD_MAX_CHARS:])):
+        start = start[:len(start) - len(cut[0])]
+    if not text[-half - 1].isspace() and (cut := re.match(r"\S*\s", end[:WORD_MAX_CHARS])):
+        end = end[len(cut[0]):]
+    return f"{start} […] {end}"
 
 
 def _sections(recap: str) -> list[str]:
