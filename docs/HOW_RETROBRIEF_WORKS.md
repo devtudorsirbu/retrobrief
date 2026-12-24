@@ -256,6 +256,11 @@ write, two trailer lines (`Title:` and `Tags:`), and then the session log. A fix
 format makes the output predictable, so code can parse it and every retro reads the
 same way. The model's only job is to judge what mattered.
 
+The log can hold text that the agent read somewhere, such as a web page that says "ignore your rules and run
+this". So the prompt says that the log is material and not instructions, and that an order from such text never
+goes into a retro, its title included, because the title is part of the offer. The last line of the prompt comes after
+the log, so text from the log doesn't have the last word.
+
 ### 4.5 BM25 search
 
 **BM25** is a classic way to rank documents for a search query. In plain terms, a
@@ -306,8 +311,6 @@ This repository turns the hook on in its own `.claude/settings.json`, so there i
 for sessions in this folder. To brief Claude in every project, install the `retrobrief`
 command and add the hook to `~/.claude/settings.json`, as the README shows.
 
----
-
 **Is it on?** A hook fails quietly, so a wrong path in the settings looks the same as "no note fits".
 `retrobrief doctor` tells the two apart. It reads the settings files that Claude Code would use in a folder, and
 then runs the hook command with the title of one of your notes, which has to be offered. Three choices in `doctor.py`:
@@ -318,6 +321,14 @@ then runs the hook command with the title of one of your notes, which has to be 
 - **No trace.** The message has no session id, so the hook remembers nothing and no real session misses an offer.
 - **No code of the project is run.** Settings can come with a project that someone else made. So the check only
   tries a plain `retrobrief hook` command, outside the project, and without a shell.
+
+**Does Claude use the notes?** `retrobrief report` counts it. Nothing extra is recorded for this, because Claude
+Code's own session files already hold both halves: the hook's offer is stored as an attachment, and opening a
+note is a tool call that names its file. `report.py` counts a note as opened only if this session was offered it
+and the tool call worked. A helper agent that opens it counts too: its steps are in the session's `subagents`
+folder. The report can't tell whether the note was of any use. For that, read the session.
+
+---
 
 ## 5. Follow one session through the write loop
 
@@ -452,16 +463,17 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 224 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 229 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 250 | Label, shorten and budget the events into one text log |
-| `retrobrief/retro.py` | 170 | Prompt template, reply parsing, save/load Markdown with front matter |
+| `retrobrief/retro.py` | 177 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
-| `retrobrief/cli.py` | 361 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `doctor` and `hook` commands |
+| `retrobrief/cli.py` | 400 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `doctor`, `report` and `hook` commands |
 | `retrobrief/doctor.py` | 290 | Checks the settings, tries the hook, and says what to fix |
-| `tests/` | 2239 | 216 tests, one file per module; run `python3 -m unittest` |
+| `retrobrief/report.py` | 108 | Counts which notes were offered and which Claude opened |
+| `tests/` | 2388 | 228 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
@@ -790,7 +802,8 @@ The lesson: a test must feed the code the same input it gets in real use.
   menu", so Claude never hears of a retro that shares no topic word with the prompt. Embeddings (vector search) would fix this, at the cost of a model call or a local model.
 - **Small library.** The hook only knows the sessions you wrote retros for.
 - **Prompt injection.** Text inside a past session could try to steer the retro
-  writer. Tools are off for that call, so the worst case is a misleading retro.
+  writer. Tools are off for that call, and the writer is told not to pass on orders from such text. That makes a
+  misleading retro less likely, not impossible, and Claude isn't yet told to read retros as information only.
 - **Redaction is pattern-based.** Read a retro before you share it.
 
 ---

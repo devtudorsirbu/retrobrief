@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 TITLE_MAX_CHARS = 80
 
@@ -185,6 +185,11 @@ def _joined(files: list[Iterator[dict | None]]) -> list[dict | None]:
     return [record for _, record in sorted(records, key=lambda item: item[0])]
 
 
+def read_records(files: list[Path]) -> Iterable[dict | None]:
+    """Each step in these files of one session, or None for a line that can't be read."""
+    return _joined([_records(file) for file in files]) if len(files) > 1 else _records(files[0])
+
+
 def load_session(path: Path, *others: Path) -> Session:
     """Parse a transcript file. Unreadable lines are counted, not fatal.
 
@@ -198,7 +203,7 @@ def load_session(path: Path, *others: Path) -> Session:
     meta = {"title": "", "cwd": "", "started": ""}
     bad_lines = 0
     started_from = set()  # like "cli" or "claude-desktop"; for a program "sdk-cli", "sdk-py" or "sdk-ts"
-    for record in _joined([_records(file) for file in (path, *others)]) if others else _records(path):
+    for record in read_records([path, *others]):
         if record is None:
             bad_lines += 1
             continue

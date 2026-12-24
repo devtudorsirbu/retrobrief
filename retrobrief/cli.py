@@ -16,8 +16,9 @@ from retrobrief.digest import is_long
 from retrobrief.doctor import PROBLEM, WARNING, check_setup
 from retrobrief.hook import build_context, run_hook
 from retrobrief.models import DEFAULT_MODELS, make_model
+from retrobrief.report import read_use, report
 from retrobrief.retro import Model, display_path, make_retro, read_retro, write_retro
-from retrobrief.search import search
+from retrobrief.search import load_retros, search
 from retrobrief.transcript import Session, load_session
 
 ModelFactory = Callable[[str, "str | None"], Model]
@@ -26,6 +27,7 @@ SNIPPET_CHARS = 160
 IN_PROGRESS_SECONDS = 10 * 60
 DEFAULT_NEW_LIMIT = 5
 DEFAULT_MIN_STEPS = 20
+DEFAULT_REPORT_DAYS = 7
 WORKTREE = re.compile(r"/(?:\.claude/|\.)?worktrees/")  # "shop/.claude/worktrees/brave-turing" belongs to "shop"
 
 
@@ -56,10 +58,15 @@ def _session_files(project: str | None = None) -> list[Path]:
     return [path for session_id, path in newest.items() if session_id in matching]
 
 
+def _files_of(path: Path) -> list[Path]:
+    """All files of this session, this one first."""
+    return [path, *(folder / path.name for folder in sorted(sessions_dir().iterdir())
+                    if folder != path.parent and (folder / path.name).is_file())]
+
+
 def _load(path: Path) -> Session:
     """Read a session, from all its files if it has more than one."""
-    return load_session(path, *(folder / path.name for folder in sorted(sessions_dir().iterdir())
-                                if folder != path.parent and (folder / path.name).is_file()))
+    return load_session(*_files_of(path))
 
 
 def _find_session(prefix: str) -> Path:
@@ -75,10 +82,14 @@ def _retro_file(session_id: str) -> Path:
     return retros_dir() / f"{session_id}.md"
 
 
+def _stamp(seconds: float) -> str:
+    """A time, written the way transcripts write it."""
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def _changed(path: Path) -> str:
-    """When a file last changed, written the way transcripts write times."""
-    changed = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
-    return changed.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    """When a file last changed."""
+    return _stamp(path.stat().st_mtime)
 
 
 def _covers_until(retro_file: Path) -> str:
@@ -286,6 +297,29 @@ def cmd_hook() -> int:
     return 0
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    if args.days < 1:
+        raise ValueError("--days must be 1 or more.")
+    since = _stamp(time.time() - args.days * 24 * 60 * 60)
+    period = f"the last {_count(args.days, 'day')}" if args.days > 1 else "the last day"
+    where = f', in folders with "{args.project}" in their name' if args.project else ""
+    uses = []
+    for path in _session_files(args.project):
+        if _changed(path) < since:
+            break  # they come newest first
+        session = _load(path)
+        if session.by_program or not any(event.kind == "prompt" and event.time >= since for event in session.events):
+            continue
+        files = _files_of(path)
+        helpers = [helper for file in files for helper in sorted((file.parent / file.stem / "subagents").rglob("*.jsonl"))]
+        uses.append(read_use(session, files + helpers, since))
+    if not uses:
+        print(f"No sessions in {period}{where}.")
+        return 0
+    print(f"Notes in {period}{where}\n\n{report(uses, {note.session_id: note.title for note in load_retros(retros_dir())})}")
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     folder = Path(args.folder).expanduser()
     if not folder.is_dir():
@@ -332,6 +366,9 @@ def _parser() -> argparse.ArgumentParser:
     show.add_argument("session", help="session id or its first characters")
     doctor = sub.add_parser("doctor", help="check that everything is set up and works; changes nothing")
     doctor.add_argument("folder", nargs="?", default=".", help="the project to check (default: this folder)")
+    use = sub.add_parser("report", help="show which notes Claude was offered, and which it opened")
+    use.add_argument("--days", type=int, default=DEFAULT_REPORT_DAYS, help=f"how many days to look back (default {DEFAULT_REPORT_DAYS})")
+    use.add_argument("--project", help="only folders whose name contains this text")
     sub.add_parser("hook", help="Claude Code UserPromptSubmit hook: reads the hook JSON on stdin")
     return parser
 
@@ -349,6 +386,8 @@ def main(argv: list[str] | None = None, model_factory: ModelFactory = make_model
             return cmd_search(args)
         if args.command == "hook":
             return cmd_hook()
+        if args.command == "report":
+            return cmd_report(args)
         if args.command == "doctor":
             return cmd_doctor(args)
         return cmd_show(args)

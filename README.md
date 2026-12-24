@@ -122,6 +122,8 @@ No retro matches this task.
 | `retro` | `--yes` | with `--new`: don't ask before calling the model |
 | `search` | `--limit N` | how many results (default 5) |
 | `doctor` | `FOLDER` | the project to check (default: the folder you are in) |
+| `report` | `--days N` | how many days to look back (default 7) |
+| `report` | `--project TEXT` | only session folders whose name contains TEXT |
 
 | Environment variable | Default | Meaning |
 |---|---|---|
@@ -215,6 +217,27 @@ It works. The lines with ! are worth a look.
 
 It says how to fix each problem it finds. It changes nothing and makes no model call.
 
+### See if Claude uses the notes
+
+```text
+$ retrobrief report --project shop
+Notes in the last 7 days, in folders with "shop" in their name
+
+  12 sessions you worked in
+  7 with offers: 15 offers of 9 different notes
+  3 where Claude opened a note
+
+How often Claude opened each note it was offered:
+   2 of 3  4f1c9a27  Rework the order page's activity cards
+   1 of 1  b80d3e55  Fix the discount code in the cart
+   0 of 4  91ac07de  Move the cart button on phones
+  …
+```
+
+Then it lists the sessions where Claude opened a note, and the notes that were never offered. It counts what
+is in Claude Code's own session files, so it works for past weeks too, and makes no model call. It can't tell
+whether a note was of any use: for that, look at the sessions it lists.
+
 ### Or for one project
 
 Put the same entry in that project's `.claude/settings.json`. To keep the project's retros
@@ -272,6 +295,8 @@ doesn't need.
   retro before you share it.
 - `--provider claude` sends the condensed log to Anthropic through your own Claude Code login.
   `--provider glm` sends it to Z.ai.
+- A session can hold text from web pages or other people. The model is told not to pass on orders from such
+  text, but that is no guarantee either.
 - Retros are plain files in `RETROBRIEF_HOME`, with earlier versions in its `old` folder. Delete them
   whenever you like.
 
