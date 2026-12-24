@@ -308,6 +308,17 @@ command and add the hook to `~/.claude/settings.json`, as the README shows.
 
 ---
 
+**Is it on?** A hook fails quietly, so a wrong path in the settings looks the same as "no note fits".
+`retrobrief doctor` tells the two apart. It reads the settings files that Claude Code would use in a folder, and
+then runs the hook command with the title of one of your notes, which has to be offered. Three choices in `doctor.py`:
+
+- **Which files count** was tried with the real Claude Code, because a wrong answer here is worse than none.
+  `settings.local.json` of the repository's main folder counts in its subfolders and worktrees as well, but
+  `settings.json` only in the folder itself.
+- **No trace.** The message has no session id, so the hook remembers nothing and no real session misses an offer.
+- **No code of the project is run.** Settings can come with a project that someone else made. So the check only
+  tries a plain `retrobrief hook` command, outside the project, and without a shell.
+
 ## 5. Follow one session through the write loop
 
 We'll use the test fixture `tests/fixtures/abc123.jsonl`, a tiny fake session.
@@ -448,8 +459,9 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
-| `retrobrief/cli.py` | 337 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 2001 | 196 tests, one file per module; run `python3 -m unittest` |
+| `retrobrief/cli.py` | 361 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `doctor` and `hook` commands |
+| `retrobrief/doctor.py` | 290 | Checks the settings, tries the hook, and says what to fix |
+| `tests/` | 2239 | 216 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

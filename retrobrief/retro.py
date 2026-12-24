@@ -102,7 +102,7 @@ def _take_line(pattern: re.Pattern[str], text: str) -> tuple[str, str]:
     return text[: match.start()] + text[match.end():], match.group(1).strip().strip('*_"').strip()
 
 
-def _display_path(path: str) -> str:
+def display_path(path: str) -> str:
     home = str(Path.home())
     return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
@@ -112,7 +112,7 @@ def make_retro(session: Session, model: Model, earlier: Retro | None = None) -> 
     if not any(e.kind == "prompt" for e in session.events):
         raise ValueError(f"Session {session.id} has no user prompts to learn from.")
     title = redact(session.title)
-    project = redact(_display_path(session.cwd))
+    project = redact(display_path(session.cwd))
     known = EARLIER.format(title=redact(earlier.title), body=redact(earlier.body)) if earlier else ""
     log = build_digest(session, covered=earlier.ended if earlier else "")
     prompt = PROMPT.format(title=title, project=project or "unknown", earlier=known, digest=log)

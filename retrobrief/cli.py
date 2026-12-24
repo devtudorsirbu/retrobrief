@@ -13,9 +13,10 @@ from pathlib import Path
 from typing import Callable
 
 from retrobrief.digest import is_long
+from retrobrief.doctor import PROBLEM, WARNING, check_setup
 from retrobrief.hook import build_context, run_hook
 from retrobrief.models import DEFAULT_MODELS, make_model
-from retrobrief.retro import Model, make_retro, read_retro, write_retro
+from retrobrief.retro import Model, display_path, make_retro, read_retro, write_retro
 from retrobrief.search import search
 from retrobrief.transcript import Session, load_session
 
@@ -285,6 +286,25 @@ def cmd_hook() -> int:
     return 0
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        raise LookupError(f"There is no folder {folder}.")
+    checks = check_setup(folder, retros_dir(), sessions_dir(), briefed_dir())
+    print(f"Retrobrief in {display_path(str(folder.resolve()))}\n")
+    for check in checks:
+        print(f"{check.mark} {check.text}")
+        for line in check.fix.splitlines():
+            print(f"    {line}")
+    marks = [check.mark for check in checks]
+    problems = marks.count(PROBLEM)
+    if problems:
+        print(f"\n{_count(problems, 'problem')} to fix (✗).")
+    else:
+        print("\nIt works. The lines with ! are worth a look." if WARNING in marks else "\nEverything works.")
+    return 1 if problems else 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="retrobrief", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -310,6 +330,8 @@ def _parser() -> argparse.ArgumentParser:
     find.add_argument("--limit", type=int, default=5)
     show = sub.add_parser("show", help="print a retro")
     show.add_argument("session", help="session id or its first characters")
+    doctor = sub.add_parser("doctor", help="check that everything is set up and works; changes nothing")
+    doctor.add_argument("folder", nargs="?", default=".", help="the project to check (default: this folder)")
     sub.add_parser("hook", help="Claude Code UserPromptSubmit hook: reads the hook JSON on stdin")
     return parser
 
@@ -327,6 +349,8 @@ def main(argv: list[str] | None = None, model_factory: ModelFactory = make_model
             return cmd_search(args)
         if args.command == "hook":
             return cmd_hook()
+        if args.command == "doctor":
+            return cmd_doctor(args)
         return cmd_show(args)
     except (LookupError, ValueError, RuntimeError, OSError) as error:
         print(f"retrobrief: {error}", file=sys.stderr)

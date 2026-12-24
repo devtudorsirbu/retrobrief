@@ -50,7 +50,7 @@ retrobrief show 3f2a9c1e                            # print one retro
 ```
 
 Then turn on [automatic briefings](#automatic-briefings-claude-code-hook), so Claude gets
-them without you asking.
+them without you asking. `retrobrief doctor` checks that it all works.
 
 Session ids can be shortened to their first characters, as long as only one session matches.
 
@@ -121,6 +121,7 @@ No retro matches this task.
 | `retro` | `--min-steps N` | with `--new`: skip sessions with fewer steps, or fewer new steps since their retro (default 20) |
 | `retro` | `--yes` | with `--new`: don't ask before calling the model |
 | `search` | `--limit N` | how many results (default 5) |
+| `doctor` | `FOLDER` | the project to check (default: the folder you are in) |
 
 | Environment variable | Default | Meaning |
 |---|---|---|
@@ -192,6 +193,27 @@ headless runs (`claude -p`) it refuses.
 Use the path that `command -v retrobrief` prints, if it differs. A full path works even when
 Claude Code was started from an app whose `PATH` doesn't include `~/.local/bin`. To turn it
 off, remove both entries.
+
+### Check that it works
+
+```text
+$ cd ~/code/shop
+$ retrobrief doctor
+Retrobrief in ~/code/shop
+
+✓ Hook: on for this folder, in ~/.claude/settings.json
+✓ Notes: 44 notes in ~/.retrobrief/retros
+✓ Test: the hook offers the right note for "Rework the order page's activity cards", in 0.1 s
+! Permission: Claude has to ask you before it reads a note.
+    Add "Read(~/.retrobrief/retros/**)" to permissions.allow in ~/.claude/settings.json.
+✓ Sessions: 212 in ~/.claude/projects
+✓ Writing notes: Claude Code is installed
+✓ Use: last search 24 Dec 2026, 11:05; last offer 24 Dec 2026, 10:41
+
+It works. The lines with ! are worth a look.
+```
+
+It says how to fix each problem it finds. It changes nothing and makes no model call.
 
 ### Or for one project
 
