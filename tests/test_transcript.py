@@ -121,6 +121,26 @@ class InjectedTextTest(unittest.TestCase):
         )
         self.assertEqual([(e.kind, e.text) for e in session.events], [("prompt", "Fix the flaky upload test")])
 
+    def test_joins_the_files_of_one_session(self):
+        def record(uuid: str, time: str, text: str) -> str:
+            return json.dumps({"type": "user", "uuid": uuid, "timestamp": time, "message": {"role": "user", "content": text}})
+
+        first, late, second, third = (
+            record("1", "2026-12-01T10:00:01Z", "one"), record("2", "2026-12-01T10:00:00Z", "written late"),
+            record("3", "2026-12-01T10:00:03Z", "two"), record("4", "2026-12-01T10:00:04Z", "three"),
+        )
+        copy = record("9", "2026-12-01T10:00:03Z", "two")  # the same step under a new id
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, files in {
+                "parts": ([first, late], [second, third]), "overlap": ([first, late, second], [second, third]),
+                "newer part first": ([second, third], [first, late]), "new ids": ([first, late, second], [copy, third]),
+            }.items():
+                with self.subTest(name):
+                    paths = [Path(tmp) / f"{n}.jsonl" for n in range(2)]
+                    for path, lines in zip(paths, files):
+                        path.write_text("\n".join(lines))
+                    self.assertEqual([e.text for e in load_session(*paths).events], ["one", "written late", "two", "three"])
+
     def test_keeps_the_persons_text_after_injected_text(self):
         session = self._load(_user_line("<system-reminder>\nBackground notes.\n</system-reminder>\nRename the export button"))
         self.assertEqual([e.text for e in session.events], ["Rename the export button"])

@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 TITLE_MAX_CHARS = 80
 
@@ -130,15 +130,8 @@ def _first_prompt_title(events: list[Event]) -> str:
     return "(untitled session)"
 
 
-def load_session(path: Path) -> Session:
-    """Parse a transcript file. Unreadable lines are counted, not fatal.
-
-    The session id is the file name (Claude Code names transcripts by session id), never
-    a value from inside the file, so it is safe to use as a file name.
-    """
-    events: list[Event] = []
-    meta = {"title": "", "cwd": "", "started": ""}
-    bad_lines = 0
+def _records(path: Path) -> Iterator[dict | None]:
+    """Each line of a transcript file, or None for a line that can't be read."""
     with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
             if not line.strip():
@@ -146,21 +139,57 @@ def load_session(path: Path) -> Session:
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
-                bad_lines += 1
-                continue
-            if not isinstance(record, dict):
-                bad_lines += 1
-                continue
-            kind = record.get("type")
-            title = _text(record.get("customTitle")) if kind == "custom-title" else ""
-            if title and not title.startswith(NOT_A_TITLE):
-                meta["title"] = title
-            if record.get("isSidechain") or kind not in ("user", "assistant"):
-                continue
-            meta["cwd"] = meta["cwd"] or _text(record.get("cwd"))
-            meta["started"] = meta["started"] or _text(record.get("timestamp"))
-            found = _events_from_user(record) if kind == "user" else _events_from_assistant(record)
-            events.extend(replace(event, time=_text(record.get("timestamp"))) for event in found)
+                record = None
+            yield record if isinstance(record, dict) else None
+
+
+def _joined(files: list[Iterator[dict | None]]) -> list[dict | None]:
+    """The records of all files of one session, each once, in order of time.
+
+    The files can hold the same steps, different steps, or some of both.
+    """
+    records, seen = [], set()
+    for file in files:
+        time = ""
+        for record in file:
+            if record is not None:
+                stamp, message = _text(record.get("timestamp")), record.get("message")
+                time = max(stamp, time)  # a step can carry an earlier time than the one above it: keep the file's order
+                same_step = (stamp, json.dumps(message, sort_keys=True)) if stamp and message else ""
+                names = {_text(record.get("uuid")), same_step} - {""}
+                if names & seen:
+                    continue
+                seen |= names
+            records.append((time, record))
+    return [record for _, record in sorted(records, key=lambda item: item[0])]
+
+
+def load_session(path: Path, *others: Path) -> Session:
+    """Parse a transcript file. Unreadable lines are counted, not fatal.
+
+    A session can have files in more than one project folder, for example after working in a worktree.
+    Give the others too, to read them as one session.
+
+    The session id is the file name (Claude Code names transcripts by session id), never
+    a value from inside the file, so it is safe to use as a file name.
+    """
+    events: list[Event] = []
+    meta = {"title": "", "cwd": "", "started": ""}
+    bad_lines = 0
+    for record in _joined([_records(file) for file in (path, *others)]) if others else _records(path):
+        if record is None:
+            bad_lines += 1
+            continue
+        kind = record.get("type")
+        title = _text(record.get("customTitle")) if kind == "custom-title" else ""
+        if title and not title.startswith(NOT_A_TITLE):
+            meta["title"] = title
+        if record.get("isSidechain") or kind not in ("user", "assistant"):
+            continue
+        meta["cwd"] = meta["cwd"] or _text(record.get("cwd"))
+        meta["started"] = meta["started"] or _text(record.get("timestamp"))
+        found = _events_from_user(record) if kind == "user" else _events_from_assistant(record)
+        events.extend(replace(event, time=_text(record.get("timestamp"))) for event in found)
     return Session(
         id=Path(path).stem,
         title=meta["title"] or _first_prompt_title(events),

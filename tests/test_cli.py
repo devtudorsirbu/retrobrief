@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from retrobrief.cli import main
+from retrobrief.transcript import load_session
 from tests.test_retro import FAKE_REPLY
 
 FIXTURE = Path(__file__).parent / "fixtures" / "abc123.jsonl"
@@ -368,6 +369,51 @@ class RetroNewTest(CliCase):
         _, out, _ = self.run_new("--yes", "--project", "side project")
         self.assertIn("Skipped: 1 already have a retro.", out)
         self.assertEqual(self.run_cli("list", "--project", "Side Project")[1].count("steps"), 1)
+
+    def second_file(self, hours_ago: float = 2) -> None:
+        """Give abc123 a second file in a worktree's folder: a copy of its steps, plus 3 of its own."""
+        self.go_on(steps=3, when=time.time() - hours_ago * 60 * 60)
+        folder = self.sessions / "-work-app--claude-worktrees-menu"
+        folder.mkdir()
+        shutil.move(self.project / "abc123.jsonl", folder / "abc123.jsonl")
+        self.add_session("abc123")
+
+    def test_a_session_with_two_files_is_one_session(self):
+        self.second_file()
+        steps = len(load_session(FIXTURE).events)
+        self.assertEqual(self.run_cli("list")[1].count("abc123"), 1)
+        _, out, _ = self.run_new("--yes")
+        self.assertEqual(self.model_calls, 1)
+        self.assertIn(f"{steps + 3} steps", out)  # each step once
+        self.assertEqual(self.prompts[0].count("The login test fails"), 1 + self.prompts[0].split("Session log:")[0].count("The login test fails"))
+        for part in range(3):
+            self.assertEqual(self.prompts[0].count(f"Also change the logout page, part {part}."), 1)
+        self.run_new("--yes")
+        self.assertEqual(self.model_calls, 1)
+
+    def test_a_session_with_two_files_can_be_named(self):
+        self.second_file()
+        code, _, err = self.run_cli("retro", "abc")
+        self.assertEqual((code, self.model_calls, "matches 2" in err), (0, 1, False))
+
+    def test_a_session_with_two_files_belongs_to_both_folders(self):
+        self.second_file()
+        for project in ("worktrees-menu", "work-app"):
+            self.assertIn("abc123", self.run_cli("list", "--project", project)[1])
+
+    def test_a_session_is_running_if_either_file_is(self):
+        self.second_file(hours_ago=0)
+        _, out, _ = self.run_new("--yes")
+        self.assertEqual(self.model_calls, 0)
+        self.assertIn("1 changed in the last 10 minutes", out)
+
+    def test_the_plan_shows_the_project_of_a_worktree(self):
+        path = self.project / "abc123.jsonl"
+        path.write_text(path.read_text().replace("/work/app", "/work/app/.claude/worktrees/brave-turing"))
+        os.utime(path, (HOUR_AGO, HOUR_AGO))
+        _, out, _ = self.run_new(answer="n\n")
+        self.assertRegex(out, r"steps  app  ")
+        self.assertNotIn("brave-turing", out)
 
     def test_says_so_when_no_folder_has_that_name(self):
         code, out, _ = self.run_new("--yes", "--project", "nothing-like-it")

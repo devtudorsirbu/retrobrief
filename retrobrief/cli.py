@@ -24,6 +24,7 @@ SNIPPET_CHARS = 160
 IN_PROGRESS_SECONDS = 10 * 60
 DEFAULT_NEW_LIMIT = 5
 DEFAULT_MIN_STEPS = 20
+WORKTREE = re.compile(r"/(?:\.claude/|\.)?worktrees/")  # "shop/.claude/worktrees/brave-turing" belongs to "shop"
 
 
 def sessions_dir() -> Path:
@@ -40,13 +41,23 @@ def briefed_dir() -> Path:
 
 
 def _session_files(project: str | None = None) -> list[Path]:
-    """All session files, newest first. With a project, only from folders with that text in their name."""
+    """The newest file of each session, newest first. With a project, only sessions of folders with that text in their name."""
+    # Claude Code names a session folder after the project's path, with "-" for all but plain letters and digits.
+    wanted = re.sub(r"[^a-z0-9]", "-", (project or "").lower())
     files = [p for p in sessions_dir().glob("*/*.jsonl") if p.is_file()]
-    if project:
-        # Claude Code names a session folder after the project's path, with "-" for all but plain letters and digits.
-        wanted = re.sub(r"[^a-z0-9]", "-", project.lower())
-        files = [p for p in files if wanted in p.parent.name.lower()]
-    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+    newest: dict[str, Path] = {}
+    matching = set()
+    for path in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True):
+        newest.setdefault(path.stem, path)
+        if wanted in path.parent.name.lower():
+            matching.add(path.stem)
+    return [path for session_id, path in newest.items() if session_id in matching]
+
+
+def _load(path: Path) -> Session:
+    """Read a session, from all its files if it has more than one."""
+    return load_session(path, *(folder / path.name for folder in sorted(sessions_dir().iterdir())
+                                if folder != path.parent and (folder / path.name).is_file()))
 
 
 def _find_session(prefix: str) -> Path:
@@ -81,18 +92,18 @@ def _steps_since_retro(path: Path, session: Session | None = None) -> int:
         return 0
     if _changed(path) <= covered:
         return 0
-    return sum(event.time > covered for event in (session or load_session(path)).events)
+    return sum(event.time > covered for event in (session or _load(path)).events)
 
 
 def _steps_project_title(session: Session, folder: str = "") -> str:
-    project = Path(session.cwd).name or folder
+    project = Path(WORKTREE.split(session.cwd)[0]).name or folder
     return f"{len(session.events):>5} steps  {project[:16]:<16}  {session.title}"
 
 
 def cmd_list(args: argparse.Namespace) -> int:
     shown = 0
     for path in _session_files(args.project):
-        session = load_session(path)
+        session = _load(path)
         if not session.events:
             continue
         mark = " "
@@ -126,7 +137,7 @@ def _sessions_needing_retros(paths: list[Path], limit: int, min_steps: int) -> t
         elif path.stat().st_mtime > running_since:
             skipped["running"] += 1
         else:
-            session = load_session(path)
+            session = _load(path)
             if len(session.events) < min_steps:
                 skipped["short"] += 1
             else:
@@ -212,7 +223,7 @@ def cmd_retro(args: argparse.Namespace, model_factory: ModelFactory) -> int:
         return _retro_new(args, model_factory)
     path = _find_session(args.session)
     target = _retro_file(path.stem)
-    session = load_session(path)
+    session = _load(path)
     update = target.exists() and not args.force
     if update and not (new_steps := _steps_since_retro(path, session)):
         print(f"Retro already exists: {target} (use --force to rewrite it)")

@@ -115,6 +115,10 @@ ran yourself, such as `<bash-input>` and `<command-name>`, stay. When Claude Cod
 a long session, it writes a summary into a `user` record marked `isCompactSummary`.
 Retrobrief keeps it, labelled `SUMMARY`, so the model doesn't read it as your words.
 
+One session can have files in two project folders, for example after work in a worktree. They can hold
+the same steps, different ones, or some of both. Retrobrief reads them as one session and counts each
+step once, by its id, or by its time and content.
+
 ### 4.2 Redaction
 
 **Redaction** means replacing sensitive text with a placeholder before it leaves your
@@ -358,15 +362,15 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 171 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 200 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 159 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 160 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
-| `retrobrief/cli.py` | 317 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1721 | 168 tests, one file per module; run `python3 -m unittest` |
+| `retrobrief/cli.py` | 328 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
+| `tests/` | 1787 | 174 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
