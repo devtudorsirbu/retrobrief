@@ -23,8 +23,9 @@ INJECTED_TAGS = (
 )
 # (?![\w-]) ends the tag name without backtracking into it, which \b would do on "artifact-…".
 INJECTED_BLOCK = re.compile(rf"\s*<({'|'.join(INJECTED_TAGS)})(?![\w-])[^>]*>.*?</\1>", re.DOTALL)
+PICTURE = "[picture]"  # stands for a message that is only a picture
 # Titles that start like this are Claude Code's own text: the app can name a session after its browser instructions.
-NOT_A_TITLE = ("<", "# Claude in Chrome browser automation")
+NOT_A_TITLE = ("<", "# Claude in Chrome browser automation", PICTURE)
 
 
 @dataclass(frozen=True)
@@ -105,7 +106,20 @@ def _events_from_user(record: dict) -> list[Event]:
             events.append(Event("result", text, bool(block.get("is_error")), call=_text(block.get("tool_use_id"))))
         elif block.get("type") == "text" and (text := persons_text(_text(block.get("text")))):
             events.append(Event("prompt", text))
+    if not events and isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "image" for b in content):
+        return [Event("prompt", PICTURE)]
     return events
+
+
+def _events_from_queue(record: dict) -> list[Event]:
+    """A message that the person typed while the agent was working. Claude Code stores it as an attachment."""
+    queued = record.get("attachment")
+    if not isinstance(queued, dict) or queued.get("type") != "queued_command" or queued.get("commandMode", "prompt") != "prompt":
+        return []
+    origin = queued.get("origin")
+    if isinstance(origin, dict) and origin.get("kind", "human") != "human":
+        return []
+    return _events_from_user({"message": {"content": queued.get("prompt")}})
 
 
 def _events_from_assistant(record: dict) -> list[Event]:
@@ -120,6 +134,9 @@ def _events_from_assistant(record: dict) -> list[Event]:
             text = _summarize_tool(block.get("name", "tool"), block.get("input"))
             events.append(Event("tool", text, call=_text(block.get("id"))))
     return events
+
+
+EVENTS_FROM = {"user": _events_from_user, "assistant": _events_from_assistant, "attachment": _events_from_queue}
 
 
 def _first_prompt_title(events: list[Event]) -> str:
@@ -184,12 +201,11 @@ def load_session(path: Path, *others: Path) -> Session:
         title = _text(record.get("customTitle")) if kind == "custom-title" else ""
         if title and not title.startswith(NOT_A_TITLE):
             meta["title"] = title
-        if record.get("isSidechain") or kind not in ("user", "assistant"):
+        if record.get("isSidechain") or kind not in EVENTS_FROM:
             continue
         meta["cwd"] = meta["cwd"] or _text(record.get("cwd"))
         meta["started"] = meta["started"] or _text(record.get("timestamp"))
-        found = _events_from_user(record) if kind == "user" else _events_from_assistant(record)
-        events.extend(replace(event, time=_text(record.get("timestamp"))) for event in found)
+        events.extend(replace(event, time=_text(record.get("timestamp"))) for event in EVENTS_FROM[kind](record))
     return Session(
         id=Path(path).stem,
         title=meta["title"] or _first_prompt_title(events),

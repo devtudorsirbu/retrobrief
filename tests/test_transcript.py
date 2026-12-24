@@ -164,5 +164,54 @@ class InjectedTextTest(unittest.TestCase):
         self.assertEqual(session.title, "Now add the docs page")
 
 
+class PersonsMessagesTest(unittest.TestCase):
+    """Every message of the person starts a new turn, so none may be missed, whatever its form."""
+
+    PICTURE = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aaaa"}}
+
+    def events(self, *records: dict) -> list[tuple[str, str]]:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "s1.jsonl"
+            path.write_text("\n".join(json.dumps(record) for record in records))
+            self.session = load_session(path)
+        return [(event.kind, event.text) for event in self.session.events]
+
+    @staticmethod
+    def queued(prompt, **extra) -> dict:
+        attachment = {"type": "queued_command", "prompt": prompt, "commandMode": "prompt", **extra}
+        return {"type": "attachment", "attachment": attachment, "timestamp": "2026-12-01T10:00:00.000Z"}
+
+    def test_a_message_with_only_a_picture_is_a_message(self):
+        for text in ([], [{"type": "text", "text": ""}]):
+            with self.subTest(text=text):
+                picture = {"type": "user", "message": {"role": "user", "content": [self.PICTURE, *text]}}
+                asked = {"type": "user", "message": {"role": "user", "content": "Fix the cart."}}
+                self.assertEqual(self.events(picture, asked), [("prompt", "[picture]"), ("prompt", "Fix the cart.")])
+                self.assertEqual(self.session.title, "Fix the cart.")
+
+    def test_a_message_with_a_picture_and_text_keeps_the_text(self):
+        content = [self.PICTURE, {"type": "text", "text": "The cart is empty."}]
+        self.assertEqual(self.events({"type": "user", "message": {"content": content}}), [("prompt", "The cart is empty.")])
+
+    def test_a_picture_in_the_output_of_a_tool_is_not_a_message(self):
+        result = {"type": "tool_result", "tool_use_id": "t1", "content": [self.PICTURE]}
+        self.assertEqual(self.events({"type": "user", "message": {"content": [result]}}), [("result", "")])
+        self.assertEqual(self.events({"type": "user", "message": {"content": [result, self.PICTURE]}}), [("result", "")])
+
+    def test_reads_messages_typed_while_the_agent_was_working(self):
+        records = (self.queued("Use the blue one."), self.queued([self.PICTURE, {"type": "text", "text": ""}]))
+        self.assertEqual(self.events(*records), [("prompt", "Use the blue one."), ("prompt", "[picture]")])
+        self.assertEqual(self.session.events[0].time, "2026-12-01T10:00:00.000Z")
+
+    def test_notices_from_the_tool_are_not_messages(self):
+        notice = "<task-notification>\n<task-id>1</task-id>\n</task-notification>"
+        self.assertEqual(self.events(
+            self.queued(notice, commandMode="task-notification"), self.queued(notice),
+            self.queued("From another agent.", origin={"kind": "peer"}),
+            {"type": "attachment", "attachment": {"type": "task_reminder", "content": "Use the task list."}},
+            {"type": "attachment", "attachment": None}, self.queued(None),
+        ), [])
+
+
 if __name__ == "__main__":
     unittest.main()

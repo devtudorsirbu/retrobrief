@@ -36,9 +36,10 @@ EXPLAINS = re.compile(
 )
 
 # Claude Code puts the same text around every recap, and some sections repeat what the log already has.
+# Notices can stand before the first sentence and after it, so everything until the first section goes.
 RECAP_START = re.compile(
-    r"\AThis session is being continued from a previous conversation[^\n]*\s*"
-    r"(?:<system-reminder>.*?</system-reminder>\s*)*(?:Summary:\s*)?", re.DOTALL,
+    r"\A.{0,2000}?^This session is being continued from a previous conversation[^\n]*\s*"
+    r"(?:.{0,3000}?(?=^#*[ \t]*1\.[ \t]+\**Primary Request)|(?:Summary:\s*)?)", re.DOTALL | re.MULTILINE,
 )
 RECAP_ENDS = ("\nIf you need specific details from before compaction", "\nContinue the conversation from where",
               "\nPlease continue the conversation from where")
