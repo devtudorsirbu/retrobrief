@@ -311,7 +311,17 @@ Retrobrief uses the `UserPromptSubmit` hook:
 
 This repository turns the hook on in its own `.claude/settings.json`, so there it runs only
 for sessions in this folder. To brief Claude in every project, install the `retrobrief`
-command and add the hook to `~/.claude/settings.json`, as the README shows.
+command and run `retrobrief setup`, which adds the hook to `~/.claude/settings.json`.
+
+**Turning it on.** That file belongs to the person, and Claude Code ignores all of it if one comma is wrong. So
+`settings.py` first works out the change, `cli.py` shows it and asks, and only then is it written:
+
+- A file it can't fully read is left alone. That includes one with a name used twice, where writing it back would
+  lose one of the two.
+- If something else changed the file while it was asking, it stops.
+- The old file is copied first. The new one is written next to it and then put in its place in one step, so
+  Claude Code never sees half a file.
+- `--remove` takes out exactly what was added. A test with 3,000 made-up settings files gave each one back the same.
 
 **Is it on?** A hook fails quietly, so a wrong path in the settings looks the same as "no note fits".
 `retrobrief doctor` tells the two apart. It reads the settings files that Claude Code would use in a folder, and
@@ -474,10 +484,11 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
-| `retrobrief/cli.py` | 402 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `doctor`, `report` and `hook` commands |
-| `retrobrief/doctor.py` | 290 | Checks the settings, tries the hook, and says what to fix |
+| `retrobrief/cli.py` | 462 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `setup`, `doctor`, `report` and `hook` commands |
+| `retrobrief/settings.py` | 304 | Finds the hook in Claude Code's settings, and turns it on or off |
+| `retrobrief/doctor.py` | 169 | Checks the settings, tries the hook, and says what to fix |
 | `retrobrief/report.py` | 115 | Counts which notes were offered and which Claude opened |
-| `tests/` | 2445 | 231 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 2658 | 249 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

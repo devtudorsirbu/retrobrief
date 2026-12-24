@@ -33,6 +33,20 @@ Needs Python 3.10+ and [Claude Code](https://claude.com/claude-code). No other d
 pipx install git+https://github.com/devtudorsirbu/retrobrief
 ```
 
+Then turn it on. This shows you what it changes in Claude Code's settings, asks first, and keeps a copy of the old file:
+
+```bash
+retrobrief setup
+```
+
+And write your first notes. This also shows you its plan and asks first:
+
+```bash
+retrobrief retro --new
+```
+
+That's all: from now on, Claude gets offered your notes when they fit. `retrobrief setup --remove` turns it off again.
+
 `pipx` puts the `retrobrief` command on your path, usually in `~/.local/bin`. Plain
 `pip install git+https://github.com/devtudorsirbu/retrobrief` works too. From a clone, `python3 -m retrobrief` runs it
 without installing.
@@ -49,8 +63,7 @@ retrobrief search login test                        # search your retros
 retrobrief show 3f2a9c1e                            # print one retro
 ```
 
-Then turn on [automatic briefings](#automatic-briefings-claude-code-hook), so Claude gets
-them without you asking. `retrobrief doctor` checks that it all works.
+`retrobrief doctor` checks that it all works, and tells you what to fix if it doesn't.
 
 Session ids can be shortened to their first characters, as long as only one session matches.
 
@@ -121,6 +134,8 @@ No retro matches this task.
 | `retro` | `--min-steps N` | with `--new`: skip sessions with fewer steps, or fewer new steps since their retro (default 20) |
 | `retro` | `--yes` | with `--new`: don't ask before calling the model |
 | `search` | `--limit N` | how many results (default 5) |
+| `setup` | `--remove` | turn Retrobrief off again; your notes stay |
+| `setup` | `--yes` | don't ask before changing the settings |
 | `doctor` | `FOLDER` | the project to check (default: the folder you are in) |
 | `report` | `--days N` | how many days to look back (default 7) |
 | `report` | `--project TEXT` | only session folders whose name contains TEXT |
@@ -173,7 +188,13 @@ not repeated.
 
 ### Turn it on for all your projects
 
-Add this to `~/.claude/settings.json`, merging it with any hooks and permissions you already have:
+```bash
+retrobrief setup
+```
+
+It adds a hook and a permission to `~/.claude/settings.json` and leaves everything else in there alone. If it can't
+fully read the file, it changes nothing. Did you turn Retrobrief on for a single project before? Then take it out of that
+project's settings, or it searches twice there. To do it by hand, add this:
 
 ```json
 {
@@ -194,7 +215,7 @@ headless runs (`claude -p`) it refuses.
 
 Use the path that `command -v retrobrief` prints, if it differs. A full path works even when
 Claude Code was started from an app whose `PATH` doesn't include `~/.local/bin`. To turn it
-off, remove both entries.
+off, run `retrobrief setup --remove`, or remove both entries.
 
 ### Check that it works
 
@@ -207,7 +228,7 @@ Retrobrief in ~/code/shop
 ✓ Notes: 44 notes in ~/.retrobrief/retros
 ✓ Test: the hook offers the right note for "Rework the order page's activity cards", in 0.1 s
 ! Permission: Claude has to ask you before it reads a note.
-    Add "Read(~/.retrobrief/retros/**)" to permissions.allow in ~/.claude/settings.json.
+    Allow it with: retrobrief setup. It adds Read(~/.retrobrief/retros/**) to permissions.allow in ~/.claude/settings.json.
 ✓ Sessions: 212 in ~/.claude/projects
 ✓ Writing notes: Claude Code is installed
 ✓ Use: last search 24 Dec 2026, 11:05; last offer 24 Dec 2026, 10:41

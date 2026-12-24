@@ -20,8 +20,8 @@ REPO = Path(__file__).resolve().parent.parent
 READ_NOTES = "Read(~/.retrobrief/retros/**)"
 
 
-class DoctorTest(unittest.TestCase):
-    """A home folder and a project folder where everything is set up right. Each test breaks one thing."""
+class HomeCase(unittest.TestCase):
+    """A home folder and a project folder where everything is set up right."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -70,6 +70,10 @@ class DoctorTest(unittest.TestCase):
         self.assertEqual(err.getvalue(), "")
         return code, out.getvalue()
 
+
+class DoctorTest(HomeCase):
+    """Each test breaks one thing."""
+
     def assert_problem(self, *texts: str, mark: str = "✗", folder: Path | None = None) -> str:
         code, out = self.doctor(folder)
         self.assertEqual(code, 1 if mark == "✗" else 0, out)
@@ -97,10 +101,7 @@ class DoctorTest(unittest.TestCase):
 
     def test_the_hook_is_not_on(self):
         self.save(self.user, {"permissions": {"allow": [READ_NOTES]}})
-        out = self.assert_problem("not on for this folder", "~/.claude/settings.json", str(self.program) + " hook")
-        snippet = json.loads(next(line for line in out.splitlines() if line.strip().startswith("{")))
-        self.save(self.user, {"permissions": {"allow": [READ_NOTES]}, **snippet})  # what it says to add works
-        self.assertEqual(self.doctor()[0], 0)
+        self.assert_problem("not on for this folder", "retrobrief setup")
 
     def test_the_hook_is_on_the_wrong_event(self):
         self.save(self.user, self.settings(event="SessionStart"))
@@ -129,6 +130,10 @@ class DoctorTest(unittest.TestCase):
     def test_a_settings_file_that_cannot_be_read(self):
         self.save(self.local, '{"hooks": {,}')
         self.assert_problem("settings.local.json", "line 1", "ignores the whole file")
+
+    def test_a_settings_file_with_a_byte_order_mark(self):
+        self.user.write_text(self.user.read_text(), encoding="utf-8-sig")  # tried with real Claude Code: it reads this
+        self.assertEqual(self.doctor()[0], 0)
 
     def test_settings_with_unexpected_values(self):
         for settings in ([], None, {"hooks": None, "permissions": 1}, {"hooks": {"UserPromptSubmit": [None, {"hooks": [1, {"command": 2}]}]}},

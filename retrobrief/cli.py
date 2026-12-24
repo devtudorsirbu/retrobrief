@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import sys
 import time
 from dataclasses import replace
@@ -13,12 +14,13 @@ from pathlib import Path
 from typing import Callable
 
 from retrobrief.digest import is_long
-from retrobrief.doctor import PROBLEM, WARNING, check_setup
+from retrobrief.doctor import PROBLEM, WARNING, Check, check_setup
 from retrobrief.hook import build_context, run_hook
 from retrobrief.models import DEFAULT_MODELS, make_model
 from retrobrief.report import read_use, report
 from retrobrief.retro import Model, display_path, make_retro, read_retro, write_retro
 from retrobrief.search import load_retros, search
+from retrobrief.settings import make, show_path, turn_off, turn_on
 from retrobrief.transcript import Session, load_session
 
 ModelFactory = Callable[[str, "str | None"], Model]
@@ -322,17 +324,70 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_checks(checks: list[Check]) -> list[str]:
+    """Print what the check of the setup found, and return the marks."""
+    for check in checks:
+        print(f"{check.mark} {check.text}")
+        for line in check.fix.splitlines():
+            print(f"    {line}")
+    return [check.mark for check in checks]
+
+
+def _own_program() -> str:
+    """The full path of the installed retrobrief command: the one that is running, or else the one on the PATH."""
+    running = Path(sys.argv[0])
+    found = str(running) if running.name == "retrobrief" and running.is_file() else shutil.which("retrobrief")
+    if not found or "/.cache/" in os.path.abspath(found):  # uvx and "pipx run" delete theirs again later
+        raise LookupError("Retrobrief isn't installed yet. First run: pipx install git+https://github.com/devtudorsirbu/retrobrief")
+    return os.path.abspath(found)
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    folder = Path.cwd().resolve()
+    change = turn_off(folder, retros_dir()) if args.remove else turn_on(_own_program(), folder, retros_dir())
+    file, elsewhere = show_path(change.file), " and ".join(map(show_path, change.elsewhere))
+    if change.steps:
+        print(f"This changes {file}, your Claude Code settings for all projects:\n")
+        print("\n".join(f"  {step}" for step in change.steps))
+        print(f"\nEverything else in it stays as it is{', and you get a copy of the old file' if change.before is not None else ''}.")
+        if not args.yes and not _confirm("Continue? [y/N] "):
+            return 0
+        backup = make(change)
+        print("Done." + (f" The old file is {show_path(backup)}" if backup else ""))
+    if args.remove:
+        print("Retrobrief is off." if change.steps else f"Retrobrief isn't on in {file}.")
+        if elsewhere:
+            print(f"It is still on for this folder, in {elsewhere}. Take it out there by hand.")
+        print(f"Your notes stay in {show_path(retros_dir())}.")
+        return 0
+    if not change.steps and not elsewhere:
+        print("Retrobrief is already on for all your projects.")
+    if elsewhere:
+        print(f"Retrobrief is on only for this folder, in {elsewhere}. To turn it on for all your projects, take the hook out "
+              "there and run this again. On in both places, it would search twice.")
+    print("\nThe check:")
+    checks = check_setup(folder, retros_dir(), sessions_dir(), briefed_dir())
+    first_notes = any(check.text.startswith("Notes: no notes yet") for check in checks)
+    marks = _print_checks([check for check in checks if not check.text.startswith("Notes: no notes yet")])
+    if PROBLEM in marks:
+        print("\nThe lines with ✗ still stop it from working.")
+        return 1
+    if first_notes:
+        print("\nLast step: write your first notes with: retrobrief retro --new\nIt shows what it will do and asks first.")
+    else:
+        print("\nEverything works." if WARNING not in marks else "\nIt works. The lines with ! are worth a look.")
+    if change.steps:
+        print("New Claude Code sessions use it. To undo this: retrobrief setup --remove")
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     folder = Path(args.folder).expanduser()
     if not folder.is_dir():
         raise LookupError(f"There is no folder {folder}.")
     checks = check_setup(folder, retros_dir(), sessions_dir(), briefed_dir())
     print(f"Retrobrief in {display_path(str(folder.resolve()))}\n")
-    for check in checks:
-        print(f"{check.mark} {check.text}")
-        for line in check.fix.splitlines():
-            print(f"    {line}")
-    marks = [check.mark for check in checks]
+    marks = _print_checks(checks)
     problems = marks.count(PROBLEM)
     if problems:
         print(f"\n{_count(problems, 'problem')} to fix (✗).")
@@ -366,6 +421,9 @@ def _parser() -> argparse.ArgumentParser:
     find.add_argument("--limit", type=int, default=5)
     show = sub.add_parser("show", help="print a retro")
     show.add_argument("session", help="session id or its first characters")
+    setup = sub.add_parser("setup", help="turn Retrobrief on in Claude Code's settings, for all projects; asks first")
+    setup.add_argument("--remove", action="store_true", help="turn it off again; your notes stay")
+    setup.add_argument("--yes", action="store_true", help="don't ask before changing the settings")
     doctor = sub.add_parser("doctor", help="check that everything is set up and works; changes nothing")
     doctor.add_argument("folder", nargs="?", default=".", help="the project to check (default: this folder)")
     use = sub.add_parser("report", help="show which notes Claude was offered, and which it opened")
@@ -390,6 +448,8 @@ def main(argv: list[str] | None = None, model_factory: ModelFactory = make_model
             return cmd_hook()
         if args.command == "report":
             return cmd_report(args)
+        if args.command == "setup":
+            return cmd_setup(args)
         if args.command == "doctor":
             return cmd_doctor(args)
         return cmd_show(args)
