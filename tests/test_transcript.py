@@ -164,6 +164,17 @@ class InjectedTextTest(unittest.TestCase):
         self.assertEqual(session.title, "Now add the docs page")
 
 
+class FinishedAnswerTest(unittest.TestCase):
+    def test_knows_which_answers_are_finished(self):
+        def said(text: str, reason) -> dict:
+            return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}], "stop_reason": reason}}
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "s1.jsonl"
+            path.write_text("\n".join(map(json.dumps, (said("Looking.", "tool_use"), said("Done.", "end_turn"), said("Hm.", None)))))
+            self.assertEqual([event.ends_turn for event in load_session(path).events], [False, True, False])
+
+
 class PersonsMessagesTest(unittest.TestCase):
     """Every message of the person starts a new turn, so none may be missed, whatever its form."""
 

@@ -35,6 +35,7 @@ class Event:
     is_error: bool = False
     time: str = field(default="", compare=False)  # like "2026-12-01T10:00:00.000Z", so it sorts as text
     call: str = field(default="", compare=False)  # the same for a tool call and its result
+    ends_turn: bool = field(default=False, compare=False)  # the agent was finished after saying this
 
 
 @dataclass(frozen=True)
@@ -124,12 +125,14 @@ def _events_from_queue(record: dict) -> list[Event]:
 
 def _events_from_assistant(record: dict) -> list[Event]:
     content = _content(record)
+    message = record.get("message")
+    ends_turn = isinstance(message, dict) and message.get("stop_reason") == "end_turn"
     events = []
     for block in content if isinstance(content, list) else []:
         if not isinstance(block, dict):
             continue
         if block.get("type") == "text" and _text(block.get("text")):
-            events.append(Event("say", _text(block.get("text"))))
+            events.append(Event("say", _text(block.get("text")), ends_turn=ends_turn))
         elif block.get("type") == "tool_use":
             text = _summarize_tool(block.get("name", "tool"), block.get("input"))
             events.append(Event("tool", text, call=_text(block.get("id"))))

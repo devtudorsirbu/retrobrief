@@ -100,15 +100,20 @@ def _label(event: Event) -> str:
 
 
 def _reports(events: list[Event]) -> list[Unit]:
-    """The agent's last words before each new message, and at the end: there it says what it did and found."""
-    reports, last = [], None
+    """The agent's last words before each new message, and when it is finished: there it says what it did and found.
+
+    A finished answer isn't always followed by a message. A notice can come next, for example from a background task.
+    """
+    reports, last = set(), None
     for index, event in enumerate(events):
         if event.kind == "say":
             last = index
-        elif event.kind == "prompt" and last is not None:
-            reports.append([last])
+        if last is not None and (event.kind == "prompt" or event.ends_turn):
+            reports.add(last)
             last = None
-    return reports + ([[last]] if last is not None else [])
+    if last is not None:
+        reports.add(last)
+    return [[index] for index in sorted(reports)]
 
 
 def _failures(events: list[Event]) -> list[Unit]:

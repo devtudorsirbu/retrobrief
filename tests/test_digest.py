@@ -93,6 +93,18 @@ class LongSessionTest(unittest.TestCase):
         digest = build_digest(session(*self.events[:900], Event("result", error, is_error=True), *self.events[900:]))
         self.assertIn("CAUSE: the disk is full", digest)
 
+    def test_a_finished_answer_is_a_report_without_a_message_after_it(self):
+        # A notice can come next, such as "a background task is done", and then the agent goes on.
+        def answer(number: int, finished: bool) -> list[Event]:
+            text = f"Intro {number}. " + "word " * 180 + f"THE CAUSE {number}: the price list was empty. " + "word " * 180 + "Done."
+            return [*turn(number)[1:-1], Event("say", text, ends_turn=finished), Event("tool", "Bash: npm test"), Event("say", "Next.")]
+
+        for finished, expected in ((True, 20), (False, 0)):
+            with self.subTest(finished=finished):
+                events = [event for number in range(20) for event in answer(number, finished)]
+                digest = build_digest(session(Event("prompt", "Fix the shop."), *self.events[:600], *events))
+                self.assertEqual(sum(f"THE CAUSE {number}:" in digest for number in range(20)), expected)
+
     def test_long_messages_get_shorter_before_any_is_left_out(self):
         events = [Event("prompt", f"Request {n}: " + "please " * 400) for n in range(100)]
         digest = build_digest(session(*events))

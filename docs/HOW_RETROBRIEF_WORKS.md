@@ -207,11 +207,17 @@ facts were picked by hand from one session, so this is a rough measure. Keeping 
 words from the middle of long texts was tried as well. It found fewer facts (18), so it isn't used.
 
 Then a look at the same real session showed a bigger cause: **Retrobrief had missed 43 of its 70 messages.** Most
-were screenshots without words, and a few were typed while the agent was working. A report is what the agent says
+were screenshots without words, and a few were typed while the agent was working. A report was what the agent says
 last before a new message, so every report before a missed message counted as something said on the way, and was
 cut short or left out. Of 25 corrections and findings marked by hand in that session, 7 were in the log of 90,000
 characters, and 17 are now that all messages are read. With the room as tight as in the session of 3,079 steps it
 went from 0 to 3. Other facts lost a little room to this, 43 of 48 instead of 45.
+
+In the session of 3,079 steps, 78 of 194 messages had been missed. It also showed one more gap: after a finished
+answer, the next thing can be a notice, for example from a background task, and then the answer didn't count as a
+report. Claude Code marks finished answers (`"stop_reason": "end_turn"`), so Retrobrief now goes by that as well.
+To measure it, every second message was taken out of the other session. Of the 25 corrections, 18 are then in the
+log instead of 10.
 
 **Room matters as well.** In the earlier test, a log of 150,000 characters had 42 of the 94, and one of
 240,000 had 53. A retro of a very long session will miss things as long as its log has 90,000.
@@ -408,15 +414,15 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 216 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 219 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
-| `retrobrief/digest.py` | 229 | Label, shorten and budget the events into one text log |
+| `retrobrief/digest.py` | 234 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 167 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 328 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1913 | 187 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 1936 | 189 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
