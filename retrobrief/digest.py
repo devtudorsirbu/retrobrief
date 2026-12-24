@@ -6,6 +6,8 @@ what the person asked, what the agent reported back, and what failed.
 
 from __future__ import annotations
 
+import re
+
 from retrobrief.redact import redact
 from retrobrief.transcript import Event, Session
 
@@ -13,11 +15,11 @@ DEFAULT_MAX_CHARS = 90_000
 EVENT_MAX_CHARS = {"prompt": 2000, "summary": 2000, "say": 1200, "tool": 300, "result": 600}
 # These say the most, so they may be longer: the agent's report at the end of a turn, an error, and the last of
 # Claude Code's recaps after compacting, which covers everything before it.
-REPORT_MAX_CHARS, ERROR_MAX_CHARS, LAST_SUMMARY_MAX_CHARS = 4000, 1500, 6000
+REPORT_MAX_CHARS, ERROR_MAX_CHARS, LAST_SUMMARY_MAX_CHARS = 4000, 1500, 12_000
 LABELS = {"prompt": "USER", "summary": "SUMMARY", "say": "AGENT", "tool": "TOOL", "result": "RESULT"}
 # How the room is divided, most important first. A kind that needs less leaves the rest to the others.
 # The ends are whole steps from the start and the end of the session.
-ASKED, RECAPS, REPORTED, FAILED, SAID, ENDS = 0.25, 0.12, 0.38, 0.13, 0.06, 0.06
+ASKED, RECAPS, REPORTED, FAILED, SAID, ENDS = 0.20, 0.30, 0.30, 0.10, 0.05, 0.05
 # A kind that doesn't fit in its room first gets shorter steps. Only if the shortest don't fit either are some left out.
 SCALES = (1, 0.8, 0.6, 0.45, 0.35, 0.25, 0.18, 0.125)
 MARK_ROOM = len("[… 9999 steps omitted …]\n")
@@ -25,7 +27,35 @@ NOTE_ROOM = 90  # for the first line of a shortened log
 NEW_STEPS = "[The earlier retro was written here. The steps below are new.]"
 NEW_STEPS_SHARE = 2 / 3
 
+# Words of sentences that explain: a cause, a correction, a rule or a fix. They are often in the middle of a long text.
+EXPLAINS = re.compile(
+    r"\b(?:(because|cause[ds]?|reason|due to|since)|(turn(?:s|ed) out|in fact|actually|found)|(wrong|mistakes?|incorrect|misread)"
+    r"|(instead|rather than)|(bugs?|br[eo]ken?|breaks|crash\w*|fail\w*|refused?|den(?:y|ied))|(missing|lacks?|unknown)"
+    r"|(fix(?:ed|es)?|solved)|(only|never|always|must|unless|until|limit)|(not|no longer|cannot|without))\b|(n['’]t)\b",
+    re.IGNORECASE,
+)
+
+# Claude Code puts the same text around every recap, and some sections repeat what the log already has.
+RECAP_START = re.compile(
+    r"\AThis session is being continued from a previous conversation[^\n]*\s*"
+    r"(?:<system-reminder>.*?</system-reminder>\s*)*(?:Summary:\s*)?", re.DOTALL,
+)
+RECAP_ENDS = ("\nIf you need specific details from before compaction", "\nContinue the conversation from where",
+              "\nPlease continue the conversation from where")
+RECAP_END_MAX_CHARS = 2500
+RECAP_SECTIONS = ("Primary Request", "Key Technical", "Files and Code", "Errors and fixes", "Problem Solving")
+REPEATED_SECTIONS = ("All user messages", "Pending Tasks", "Current Work", "Optional Next Step")
+RECAP_HEADING = re.compile(
+    rf"^#*[ \t]*\d+\.[ \t]+\**({'|'.join(RECAP_SECTIONS + REPEATED_SECTIONS)})", re.IGNORECASE | re.MULTILINE,
+)
+SECTION_MIN_CHARS = 40
+
 Unit = list[int]  # the places of steps that belong together, such as a call and its error
+
+
+def _worth(text: str) -> int:
+    """How much a text explains: the number of different kinds of explaining words in it."""
+    return len({match.lastindex for match in EXPLAINS.finditer(text)})
 
 
 def _shorten(text: str, limit: int) -> str:
@@ -33,6 +63,35 @@ def _shorten(text: str, limit: int) -> str:
         return text
     half = (limit - len(" […] ")) // 2
     return f"{text[:half]} […] {text[-half:]}"
+
+
+def _sections(recap: str) -> list[str]:
+    starts = [match.start() for match in RECAP_HEADING.finditer(recap)]
+    return [part for start, end in zip([0, *starts], [*starts, len(recap)]) if (part := recap[start:end].strip())]
+
+
+def _is_repeated(section: str) -> bool:
+    heading = RECAP_HEADING.match(section)
+    return bool(heading) and heading[1].lower() in {name.lower() for name in REPEATED_SECTIONS}
+
+
+def _recap(text: str, first: bool) -> str:
+    """A recap without the text that Claude Code puts around it, and without what the log already has."""
+    text = RECAP_START.sub("", text)
+    for mark in RECAP_ENDS:
+        if (place := text.rfind(mark, max(0, len(text) - RECAP_END_MAX_CHARS))) >= 0:
+            text = text[:place]
+            break
+    return "\n".join(section for section in _sections(text) if first or not _is_repeated(section))
+
+
+def _shorten_recap(text: str, limit: int) -> str:
+    """Every section gets shorter. Cutting the middle of the whole recap would lose the errors and their fixes."""
+    sections = _sections(text)
+    if len(text) <= limit or limit < SECTION_MIN_CHARS * len(sections):
+        return _shorten(text, limit)
+    rooms = _divide(limit - len(sections), [len(section) for section in sections], [1] * len(sections))
+    return "\n".join(_shorten(section, room) for section, room in zip(sections, rooms))
 
 
 def _label(event: Event) -> str:
@@ -65,11 +124,16 @@ def _failures(events: list[Event]) -> list[Unit]:
     return failures
 
 
-def _spread(units: list[Unit], count: int) -> list[Unit]:
-    """That many units, evenly over the session, with the first and the last."""
+def _spread(units: list[Unit], count: int, worth: list[int]) -> list[Unit]:
+    """That many units: the session is cut in equal parts, and each part gives the unit that explains the most."""
     if count < 2:
         return units[-1:] if count == 1 else []
-    return [units[round(n * (len(units) - 1) / (count - 1))] for n in range(count)]
+    chosen = []
+    for n in range(count):
+        even = round(n * (len(units) - 1) / (count - 1))
+        part = range(n * len(units) // count, (n + 1) * len(units) // count)
+        chosen.append(units[max(part, key=lambda place: (max(worth[index] for index in units[place]), -abs(place - even)))])
+    return chosen
 
 
 def _divide(room: int, needs: list[float], shares: list[float]) -> list[int]:
@@ -95,7 +159,8 @@ def _log(events: list[Event], texts: list[str], room: int) -> str:
         limits[index] = LAST_SUMMARY_MAX_CHARS
 
     def line(index: int, scale: float = 1) -> str:
-        return f"{_label(events[index])}: {_shorten(texts[index], int(limits[index] * scale))}"
+        shorten = _shorten_recap if events[index].kind == "summary" else _shorten
+        return f"{_label(events[index])}: {shorten(texts[index], int(limits[index] * scale))}"
 
     lines = [line(index) for index in range(len(events))]
     if sum(len(line) + 1 for line in lines) <= room:
@@ -114,12 +179,13 @@ def _log(events: list[Event], texts: list[str], room: int) -> str:
         taken.update(index for unit in units for index in unit)
         kinds.append(units)
 
+    worth = [_worth(text) if event.kind != "result" else 0 for event, text in zip(events, texts)]
     kept: dict[int, str] = {}
     needs = [cost(units, 1) for units in kinds]
     for units, limit in zip(kinds, _divide(room, [*needs, float("inf")], [ASKED, RECAPS, REPORTED, FAILED, SAID, ENDS])):
         scale = next((scale for scale in SCALES if cost(units, scale) <= limit), SCALES[-1])
         while (needed := cost(units, scale)) > limit:
-            units = _spread(units, min(len(units) - 1, int(len(units) * limit / needed)))
+            units = _spread(units, min(len(units) - 1, int(len(units) * limit / needed)), worth)
         kept.update({index: line(index, scale) for unit in units for index in unit})
 
     left = room - len(_join(kept, len(events)))
@@ -148,7 +214,9 @@ def _join(kept: dict[int, str], count: int) -> str:
 def build_digest(session: Session, max_chars: int = DEFAULT_MAX_CHARS, covered: str = "") -> str:
     """The session as a log. If an earlier retro covered it until some time, the steps after that get most of the room."""
     events = list(session.events)
-    texts = [redact(event.text) for event in events]
+    asked = next((index for index, event in enumerate(events) if event.kind == "prompt"), len(events))
+    texts = [redact(_recap(event.text, first=index < asked) if event.kind == "summary" else event.text)
+             for index, event in enumerate(events)]
     new = next((index for index, event in enumerate(events) if event.time > covered), len(events)) if covered else 0
     if not new:
         return _log(events, texts, max_chars)

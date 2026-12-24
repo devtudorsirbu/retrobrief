@@ -31,6 +31,21 @@ def turn(number: int, steps: int = 12) -> list[Event]:
     ]
 
 
+def recap(lesson: str, body: str = "") -> str:
+    """A recap as Claude Code writes it after compacting: its own standard text around the summary."""
+    return (
+        "This session is being continued from a previous conversation that ran out of context. The summary below covers "
+        "the earlier portion of the conversation.\n\n<system-reminder>\n<tools-used-before-summary>Bash, Read"
+        "</tools-used-before-summary>\n</system-reminder>\nSummary:\n"
+        f"## 1. Primary Request and Intent\nImprove the shop.\n{body}\n## 4. Errors and fixes\n{lesson}\n{body}\n"
+        f"## 6. All user messages\n- \"SAID BEFORE\"\n{body}\n## 8. Current Work\nWORKING ON THE CART.\n\n"
+        "If you need specific details from before compaction (like exact code snippets, error messages, or content you "
+        "generated), read the full transcript at: /home/me/.claude/projects/shop/1.jsonl\nContinue the conversation from "
+        "where it left off without asking the user any further questions. Resume directly.\n\nThe messages after this "
+        "summary are the most recent messages from before compaction, kept verbatim."
+    )
+
+
 class LongSessionTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -108,6 +123,38 @@ class LongSessionTest(unittest.TestCase):
         self.assertIn("TOOL: Bash: the-one-that-failed\n", digest)
         self.assertNotIn("the-one-that-worked", digest)
 
+    def test_leaves_out_the_standard_text_of_recaps(self):
+        digest = build_digest(session(Event("prompt", "Go on."), Event("summary", recap("The price list was empty."))))
+        self.assertIn("SUMMARY: ## 1. Primary Request and Intent\nImprove the shop.", digest)
+        self.assertIn("The price list was empty.", digest)
+        for text in ("being continued", "tools-used", "full transcript", "Resume directly", "messages after this summary"):
+            self.assertNotIn(text, digest)
+
+    def test_a_recap_that_quotes_the_standard_text_keeps_the_rest(self):
+        quote = 'If you need specific details from before compaction, says the tool.\nTHE LESSON: the price list was empty.'
+        self.assertIn("THE LESSON", build_digest(session(Event("summary", recap(quote)))))
+
+    def test_a_recap_before_the_first_message_keeps_all_sections(self):
+        # Nothing before it is in the log, so only the recap knows what the person said.
+        self.assertIn("SAID BEFORE", build_digest(session(Event("summary", recap("None.")), Event("prompt", "Go on."))))
+
+    def test_every_recap_of_a_long_session_keeps_its_lessons(self):
+        body = "The page shows the orders of today. " * 60
+        events = list(self.events)
+        for number in range(9):
+            events.insert(number * 180 + 5, Event("summary", recap(f"Refund {number} failed because the order was closed.", body)))
+        digest = build_digest(session(*events))
+        self.assertEqual(sum(f"Refund {n} failed because the order was closed." in digest for n in range(9)), 9)
+        self.assertNotIn("SAID BEFORE", digest)  # the messages are in the log already
+        self.assertLessEqual(len(digest), MAX)
+
+    def test_keeps_corrections_from_the_middle_of_a_turn(self):
+        filler = [event for number in range(100) for event in turn(number, steps=2)]
+        chat = [Event("say", f"Now I look at page {number}. " + "So many orders. " * 20) for number in range(300)]
+        wrong = Event("say", "That command was wrong: --renew is not an option of this tool.")
+        digest = build_digest(session(*filler, *chat, wrong, *chat, Event("say", "Done, it works."), *filler))
+        self.assertIn("--renew is not an option", digest)
+
     def test_gives_the_last_recap_more_room(self):
         # Claude Code's recap after compacting covers everything before it, so the last one says the most.
         recap = "Start. " + "a " * 1200 + "THE LESSON " + "b " * 1200 + "End."
@@ -129,9 +176,14 @@ class LongSessionTest(unittest.TestCase):
     def test_never_goes_over_the_limit(self):
         chance = random.Random(7)
         for _ in range(60):
-            size = chance.choice((5, 80, 700))
+            size = chance.choice((5, 80, 400))
             events = [Event(chance.choice(KINDS), f"{n} " + "w" * int(chance.expovariate(1 / 300)), chance.random() < 0.2,
                             time=f"2026-12-01T10:00:{n:05d}") for n in range(size)]
+            for _ in range(chance.choice((0, 3, 12))):
+                body = "".join(f"\n{chance.randrange(9)}. {chance.choice(('Errors and fixes', 'Current Work', 'Files and Code'))} "
+                               + "v" * chance.randrange(3000) for _ in range(chance.randrange(40)))
+                place = chance.randrange(size)
+                events.insert(place, Event("summary", recap("x " * chance.randrange(2000), body), time=events[place].time))
             limit = chance.choice((1500, 6000, MAX))
             covered = chance.choice(("", f"2026-12-01T10:00:{size // 2:05d}"))
             digest = build_digest(session(*events), max_chars=limit, covered=covered)

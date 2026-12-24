@@ -151,15 +151,16 @@ the person, 6 were left. Now each kind of step gets a share of the room:
 
 | Kind of step | Share |
 |---|---|
-| What the agent reported at the end of each turn | 38% |
-| What the person asked | 25% |
-| What failed: the call, the error, and what the agent said next | 13% |
-| Claude Code's recaps after compacting | 12% |
-| Other things the agent said | 6% |
-| Whole steps from the start and the end | 6% |
+| What the agent reported at the end of each turn | 30% |
+| Claude Code's recaps after compacting | 30% |
+| What the person asked | 20% |
+| What failed: the call, the error, and what the agent said next | 10% |
+| Other things the agent said | 5% |
+| Whole steps from the start and the end | 5% |
 
 A kind that needs less leaves the rest to the others. A kind that needs more gets shorter steps first, and
-only then are some left out, evenly over the session. The same error counts once. The log says how many
+only then are some left out: the session is cut in equal parts, and each part keeps the step that explains the
+most, judged by words like "because", "wrong" and "instead". The same error counts once. The log says how many
 steps are missing at each place, so the model knows.
 
 | Invented sessions, 3 of each size | Messages, before → after | Reports, before → after | Errors, before → after |
@@ -187,6 +188,24 @@ Then the retro of that session was written again, with one model call:
 It also has new and correct facts, but it dropped a few useful points of the first one, such as how the person
 wanted things done. The instructions ask for that now, and allow a long session more tips. This is one
 session, and the changes were made because of it, so other sessions have to show whether they hold.
+
+**The first of them, with 3,079 steps, did worse.** Of five lessons, its retro had three in part, one barely
+and one not at all, and one tip gave a command that hadn't worked. The log had 318 of the steps. Most of what it
+kept of the recaps was the text that Claude Code puts around each one, because shortening cut the middle, where
+the content is. The words that corrected the command were left out too, so it looked as if it had worked. So:
+
+- The standard text goes, and so do the sections that repeat the log, such as the list of messages.
+- A recap that is too long gets shorter section by section, so each section keeps its start and its end.
+- Recaps may use 30% of the room instead of 12%.
+- The model is told not to guess what happened in steps that are left out.
+
+To measure this, about 50 facts of another real session were looked for in its log, with the room made as tight
+as in the session above, in four different parts of it. Of 94 places, 30 had the fact, against 23 before. The
+facts were picked by hand from one session, so this is a rough measure. Keeping the sentences with explaining
+words from the middle of long texts was tried as well. It found fewer facts (18), so it isn't used.
+
+**Room matters more than any of this.** In the same test, a log of 150,000 characters had 42 of the 94, and one of
+240,000 had 53. A retro of a very long session will miss things as long as its log has 90,000.
 
 ### 4.4 A model as a summarizer with a fixed format
 
@@ -382,13 +401,13 @@ received a Retrobrief note, quoted its first line and the right retro title.
 |---|---|---|
 | `retrobrief/transcript.py` | 200 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
-| `retrobrief/digest.py` | 160 | Label, shorten and budget the events into one text log |
-| `retrobrief/retro.py` | 166 | Prompt template, reply parsing, save/load Markdown with front matter |
+| `retrobrief/digest.py` | 228 | Label, shorten and budget the events into one text log |
+| `retrobrief/retro.py` | 167 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 328 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1806 | 176 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 1858 | 181 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

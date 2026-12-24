@@ -47,7 +47,8 @@ Title: a clear task title of at most 60 characters, like "Add Stripe webhooks to
 Tags: 3 to 6 lowercase comma-separated topic tags
 
 Be specific and brief. Claim only what the log shows: if two of five pages were tested, don't write that the \
-pages were tested. A setting outside the code, such as one on a website, may have changed since: write that \
+pages were tested. Where the log says that steps are left out, don't guess what happened there: give a \
+command as one that works only if the log shows that it did. A setting outside the code, such as one on a website, may have changed since: write that \
 it was so at the time. Never include secrets, personal data or email addresses.
 
 Session title: {title}
