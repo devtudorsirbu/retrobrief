@@ -126,7 +126,7 @@ def _sessions_needing_retros(paths: list[Path], limit: int, min_steps: int) -> t
     after its retro needs an update once it has min_steps new steps, the same as for a new session.
     """
     chosen: list[tuple[Session, int]] = []
-    skipped = {"have": 0, "short": 0, "running": 0}
+    skipped = {"have": 0, "short": 0, "program": 0, "running": 0}
     running_since = time.time() - IN_PROGRESS_SECONDS
     for path in paths:
         if len(chosen) >= limit:
@@ -139,7 +139,9 @@ def _sessions_needing_retros(paths: list[Path], limit: int, min_steps: int) -> t
             skipped["running"] += 1
         else:
             session = _load(path)
-            if len(session.events) < min_steps:
+            if session.by_program:
+                skipped["program"] += 1
+            elif len(session.events) < min_steps:
                 skipped["short"] += 1
             else:
                 chosen.append((session, new_steps))
@@ -186,6 +188,7 @@ def _retro_new(args: argparse.Namespace, model_factory: ModelFactory) -> int:
         return 0
     sessions, skipped = _sessions_needing_retros(paths, args.limit, args.min_steps)
     reasons = [f"{skipped['have']} already have a retro", f"{skipped['short']} under {args.min_steps} steps",
+               f"{skipped['program']} started by a program, not by you",
                f"{skipped['running']} changed in the last {IN_PROGRESS_SECONDS // 60} minutes (may still be running)"]
     noted = [reason for reason in reasons if not reason.startswith("0 ")]
     if noted:

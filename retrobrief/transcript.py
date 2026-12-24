@@ -46,6 +46,7 @@ class Session:
     started: str
     events: tuple[Event, ...] = field(default_factory=tuple)
     bad_lines: int = 0
+    by_program: bool = False  # a script or another agent started it, and no person went on with it
 
     @property
     def ended(self) -> str:
@@ -196,6 +197,7 @@ def load_session(path: Path, *others: Path) -> Session:
     events: list[Event] = []
     meta = {"title": "", "cwd": "", "started": ""}
     bad_lines = 0
+    started_from = set()  # like "cli" or "claude-desktop"; for a program "sdk-cli", "sdk-py" or "sdk-ts"
     for record in _joined([_records(file) for file in (path, *others)]) if others else _records(path):
         if record is None:
             bad_lines += 1
@@ -206,6 +208,8 @@ def load_session(path: Path, *others: Path) -> Session:
             meta["title"] = title
         if record.get("isSidechain") or kind not in EVENTS_FROM:
             continue
+        if kind == "user":
+            started_from.add(_text(record.get("entrypoint")))
         meta["cwd"] = meta["cwd"] or _text(record.get("cwd"))
         meta["started"] = meta["started"] or _text(record.get("timestamp"))
         events.extend(replace(event, time=_text(record.get("timestamp"))) for event in EVENTS_FROM[kind](record))
@@ -216,4 +220,5 @@ def load_session(path: Path, *others: Path) -> Session:
         started=meta["started"],
         events=tuple(events),
         bad_lines=bad_lines,
+        by_program=bool(started_from) and all(name.startswith("sdk") for name in started_from),
     )

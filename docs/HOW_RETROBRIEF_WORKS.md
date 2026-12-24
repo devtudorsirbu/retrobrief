@@ -121,6 +121,12 @@ One session can have files in two project folders, for example after work in a w
 the same steps, different ones, or some of both. Retrobrief reads them as one session and counts each
 step once, by its id, or by its time and content.
 
+A program can start a session too: a script with `claude -p`, or an agent that starts reviewers. Claude Code
+writes in each step how it was started (`entrypoint`): `cli` and `claude-desktop` for a person, `sdk-cli`,
+`sdk-py` or `sdk-ts` for a program. If every step on the user's side has an `sdk` name, `retro --new` leaves the
+session out. What a helper found is usually in the session that started it, and many similar retros would
+compete for the same three offers. `retro <id>` still writes one if you ask for it.
+
 ### 4.2 Redaction
 
 **Redaction** means replacing sensitive text with a placeholder before it leaves your
@@ -435,15 +441,15 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 219 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 224 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 250 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 170 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
-| `retrobrief/cli.py` | 334 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1978 | 194 tests, one file per module; run `python3 -m unittest` |
+| `retrobrief/cli.py` | 337 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
+| `tests/` | 2001 | 196 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

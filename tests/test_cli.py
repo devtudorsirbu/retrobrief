@@ -259,6 +259,29 @@ class RetroNewTest(CliCase):
         self.assertIn("1 under 3 steps", out)
         self.assertIn("1 changed in the last 10 minutes", out)
 
+    def add_session_from(self, session_id: str, *entrypoints: str) -> None:
+        """A session where each step says how Claude Code was started, taking turns over the given ways."""
+        records = [json.loads(line) for line in FIXTURE.read_text().splitlines() if line.startswith("{") and line.endswith("}")]
+        text = "\n".join(json.dumps({**r, "entrypoint": entrypoints[n % len(entrypoints)]}) for n, r in enumerate(records))
+        self.add_session(session_id, text)
+
+    def test_skips_sessions_that_a_program_started(self):
+        self.add_session_from("helper1", "sdk-cli")
+        self.add_session_from("helper2", "sdk-py")
+        for number, entrypoint in enumerate(("cli", "claude-desktop", "claude-vscode", "")):
+            self.add_session_from(f"person{number}", entrypoint)
+        self.add_session_from("resumed", "sdk-cli", "cli")  # the person went on with it
+        code, out, _ = self.run_new("--yes", "--limit", "20")
+        self.assertEqual(code, 0)
+        self.assertIn("2 started by a program, not by you", out)
+        made = {path.stem for path in self.retros.glob("*.md")}
+        self.assertEqual(made, {"abc123", "person0", "person1", "person2", "person3", "resumed"})
+
+    def test_writes_a_retro_of_a_program_session_when_asked_for_it(self):
+        self.add_session_from("helper1", "sdk-cli")
+        self.assertEqual(self.run_cli("retro", "helper1")[0], 0)
+        self.assertTrue((self.retros / "helper1.md").exists())
+
     def test_takes_the_newest_sessions_up_to_the_limit(self):
         self.add_session("new001", mtime=HOUR_AGO + 60)
         self.add_session("old001", mtime=HOUR_AGO - 60)

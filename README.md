@@ -69,6 +69,9 @@ It skips sessions under 20 steps, and sessions changed in the last 10 minutes, w
 running. A session that already has a retro is skipped too, unless you went on with it for 20 steps or
 more. Then the retro is brought up to date.
 
+Sessions that a program started are skipped as well, such as `claude -p` in a script or a reviewer that
+another agent runs. If you want a retro of one, ask for it by its id.
+
 A session of 2,000 steps or more needs a longer log, so its retro costs about twice as much. The list
 marks these sessions with "long session: about twice the price".
 
