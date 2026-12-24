@@ -105,6 +105,7 @@ line is a **record**. The records that matter:
 | `assistant` with `tool_use` blocks | A tool call: `Bash`, `Edit`, `Read`… |
 | `assistant` with `thinking` blocks | Claude's private reasoning (Retrobrief skips it) |
 | `custom-title` | The title you gave the session |
+| `ai-title` | The title Claude Code made up, used if you gave none. Without either, it is the start of your first message |
 
 Some records are noise for our purpose: `isMeta` records hold injected system text,
 and `isSidechain` records come from sub-agents. Retrobrief skips both.
@@ -466,7 +467,7 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 240 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 243 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 250 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 177 | Prompt template, reply parsing, save/load Markdown with front matter |
@@ -476,7 +477,7 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/cli.py` | 402 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `doctor`, `report` and `hook` commands |
 | `retrobrief/doctor.py` | 290 | Checks the settings, tries the hook, and says what to fix |
 | `retrobrief/report.py` | 115 | Counts which notes were offered and which Claude opened |
-| `tests/` | 2426 | 230 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 2445 | 231 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

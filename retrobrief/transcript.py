@@ -27,6 +27,8 @@ INJECTED_BLOCK = re.compile(rf"\s*<({'|'.join(INJECTED_TAGS)})(?![\w-])[^>]*>.*?
 PASTE = re.compile(r"<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>", re.DOTALL)
 LINE_MARK = re.compile(r"^(?:[#>⏺]+|[-*])\s+")  # a heading, a quote, a list item, or the dot before Claude's own text
 PICTURE = "[picture]"  # stands for a message that is only a picture
+# Where a session keeps its titles, the best first: the one from the person, then the one Claude Code made up.
+TITLE_FIELDS = {"custom-title": "customTitle", "ai-title": "aiTitle"}
 # Titles that start like this are Claude Code's own text: the app can name a session after its browser instructions.
 NOT_A_TITLE = ("<", "# Claude in Chrome browser automation", PICTURE)
 
@@ -211,7 +213,8 @@ def load_session(path: Path, *others: Path) -> Session:
     a value from inside the file, so it is safe to use as a file name.
     """
     events: list[Event] = []
-    meta = {"title": "", "cwd": "", "started": ""}
+    titles = dict.fromkeys(TITLE_FIELDS, "")
+    meta = {"cwd": "", "started": ""}
     bad_lines = 0
     started_from = set()  # like "cli" or "claude-desktop"; for a program "sdk-cli", "sdk-py" or "sdk-ts"
     for record in read_records([path, *others]):
@@ -219,9 +222,9 @@ def load_session(path: Path, *others: Path) -> Session:
             bad_lines += 1
             continue
         kind = record.get("type")
-        title = _text(record.get("customTitle")) if kind == "custom-title" else ""
+        title = _text(record.get(TITLE_FIELDS[kind])) if kind in TITLE_FIELDS else ""
         if title and not title.startswith(NOT_A_TITLE):
-            meta["title"] = title
+            titles[kind] = title
         if record.get("isSidechain") or kind not in EVENTS_FROM:
             continue
         if kind == "user":
@@ -231,7 +234,7 @@ def load_session(path: Path, *others: Path) -> Session:
         events.extend(replace(event, time=_text(record.get("timestamp"))) for event in EVENTS_FROM[kind](record))
     return Session(
         id=Path(path).stem,
-        title=meta["title"] or _first_prompt_title(events),
+        title=next(filter(None, titles.values()), "") or _first_prompt_title(events),
         cwd=meta["cwd"],
         started=meta["started"],
         events=tuple(events),

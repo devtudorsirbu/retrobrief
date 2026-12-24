@@ -62,6 +62,25 @@ class LoadSessionTest(unittest.TestCase):
             path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
             self.assertEqual(load_session(path).title, "Fix the signup page.")
 
+    def test_takes_the_best_title_there_is(self):
+        def own(title): return {"type": "custom-title", "customTitle": title, "sessionId": "s"}
+        def made(title): return {"type": "ai-title", "aiTitle": title, "sessionId": "s"}
+
+        for lines, title in (
+            ([own("My cart work"), made("Cart total fix")], "My cart work"),  # the person's title, whichever comes last
+            ([made("Cart total fix"), own("My cart work"), made("Cart total fix")], "My cart work"),
+            ([made("Cart total fix")], "Cart total fix"),
+            ([made("Cart"), made("Cart total fix")], "Cart total fix"),
+            ([own("<browser_instruction>"), made("Cart total fix")], "Cart total fix"),
+            ([own(""), made("  "), made(None), {"type": "ai-title"}], "can we do this?"),
+            ([made("# Claude in Chrome browser automation…")], "can we do this?"),
+        ):
+            with self.subTest(lines=lines), tempfile.TemporaryDirectory() as folder:
+                records = [*lines[:1], {"type": "user", "message": {"role": "user", "content": "can we do this?"}}, *lines[1:]]
+                path = Path(folder) / "titles.jsonl"
+                path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+                self.assertEqual(load_session(path).title, title)
+
     def test_title_of_a_session_that_starts_with_a_paste(self):
         def paste(text: str, end: str = "</pasted_content>") -> str:
             return f'<pasted_content id="a1b2">\n{text}\n{end}'
