@@ -43,6 +43,7 @@ without installing.
 retrobrief list                                     # recent sessions; ✓ = has a retro, ↻ = went on after it
 retrobrief retro 3f2a9c1e                           # write a retro of one session
 retrobrief retro --new                              # retros for your 5 newest finished sessions
+retrobrief retro --new --project shop               # the same, only for projects with "shop" in their folder
 retrobrief brief "the login test fails after a merge"   # see the notes Claude would be offered
 retrobrief search login test                        # search your retros
 retrobrief show 3f2a9c1e                            # print one retro
@@ -59,14 +60,17 @@ Session ids can be shortened to their first characters, as long as only one sess
 $ retrobrief retro --new
 Skipped: 1 changed in the last 10 minutes (may still be running).
 Will write 2 retros with claude (sonnet), 2 model calls:
-  7b1e40c2    412 steps  Fix a WordPress child theme after an update
-  91d3aa05    276 steps  Rework the dashboard's activity cards
+  7b1e40c2    412 steps  wp-shop           Fix a WordPress child theme after an update
+  91d3aa05    276 steps  orders            Rework the order page's activity cards
 Continue? [y/N]
 ```
 
 It skips sessions under 20 steps, and sessions changed in the last 10 minutes, which may still be
 running. A session that already has a retro is skipped too, unless you went on with it for 20 steps or
 more. Then the retro is brought up to date.
+
+Without `--project` it looks at the sessions of all your projects, whichever folder you are in. All
+retros go into one library, so check the projects in the list before you say yes.
 
 **Your corrections are kept.** An update starts from the retro as it is now, with any changes you made
 by hand. The version before it is saved in the `old` folder next to your retros, which Claude is never
@@ -106,6 +110,7 @@ No retro matches this task.
 | `retro` | `--model NAME` | model name (default `sonnet` for Claude, `glm-5.3` for GLM) |
 | `retro` | `--force` | rewrite a retro from scratch, without looking at the one you have |
 | `retro` | `--new` | write retros for recent finished sessions without one, and update those of sessions you went on with |
+| `retro` | `--project TEXT` | with `--new`: only session folders whose name contains TEXT |
 | `retro` | `--limit N` | with `--new`: at most N retros (default 5) |
 | `retro` | `--min-steps N` | with `--new`: skip sessions with fewer steps, or fewer new steps since their retro (default 20) |
 | `retro` | `--yes` | with `--new`: don't ask before calling the model |
@@ -219,7 +224,8 @@ adapters for their session files and hooks are possible. Contributions are welco
 2. **Redact** (`retrobrief/redact.py`): remove API keys, tokens, passwords, cookies, private keys and
    email addresses before anything leaves your machine.
 3. **Condense** (`retrobrief/digest.py`): shorten long outputs. If the session is still too long,
-   keep its start and end and drop the middle.
+   keep what teaches the most: your messages, what the agent reported back, what failed and why, and
+   Claude Code's own recaps.
 4. **Write** (`retrobrief/retro.py`): ask the model for a retro in a fixed format, and save it
    as Markdown with a small header (session id, title, project, first and last step, tags).
 5. **Search** (`retrobrief/search.py`): rank retros with BM25, with title and tag matches

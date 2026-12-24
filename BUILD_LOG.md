@@ -36,6 +36,8 @@ Built under the name Recall and renamed to Retrobrief in step 15; the steps belo
 | 27 | The real cause of that miss: Claude Code had put about 4,600 characters of its browser instructions in front of the message, and the hook searched those too. The hook now removes such text first, as `transcript.py` already did for retros. 86 of 1,569 prompts on the real repo came with such a block. `baseline/run.py` had hidden the problem by giving the hook cleaned text; it now sends what Claude Code sent. In a blind check of 15 prompts, the order from row 26 was better 5 times, worse 3 times and equal 7 times, so no clear gain on that repo. 134 tests. |
 | 28 | More secrets are hidden: 8 of 16 invented examples got through before, such as `curl -u`, `--password …`, cookies, and GitLab and SendGrid tokens. Now all 16 are hidden, and about 50 shapes have a test. The other way round, "basic functionality" was cut to "basic [REDACTED]"; such text now stays, and so do names of variables such as `$DEPLOY_TOKEN`. Compared on 250,000 lines of code, docs and logs, nothing that was rightly hidden before is shown now. Very long unbroken text took up to a minute; it now takes well under a second. |
 | 29 | A retro is updated when its session goes on. Until now `retro --new` skipped every session that had a retro, so the later steps were never written up. A retro now records the time of its last step (`ended`); 20 new steps or more make `--new` update it, and `list` shows ↻. The model gets the earlier retro too, so corrections by hand are carried over, and each version that is replaced is saved in `old/`. Checked with Claude Code itself that a resumed session adds to the same file. Not yet tried with a real model call. 154 tests. |
+| 30 | `retro --new --project TEXT` stays within one project, and the plan names the project of each session. On a real machine, 32 of 50 planned retros were for other projects. A space or a dot in the name works too: Claude Code writes them as "-" in its folder names. |
+| 31 | Long sessions keep what teaches the most, in the same 60,000 characters. Before, only the start and the end were kept: 6 of the 22 messages of a real session. Now messages, reports, errors with their cause, and Claude Code's recaps each get a share of the room, and get shorter before any is left out. On invented sessions of 816 steps, 84 of 84 messages reach the model instead of 15, and 44 of 44 errors instead of 12; at 3,079 steps it is 323 of 323 instead of 11, and 87 of 178 instead of 13. In an update, the new steps get two thirds of the room. Not yet tried with a real model call. 168 tests. |
 
 ## Decisions
 
@@ -44,5 +46,6 @@ Built under the name Recall and renamed to Retrobrief in step 15; the steps belo
   and the user is already signed in. GLM is optional (`--provider glm`).
 - **Redact before sending.** Keys, tokens, passwords and emails are removed from the digest,
   not only from the output.
-- **Keep the start and end of long sessions.** The goal is stated at the start and the
-  outcome at the end; the middle is the most expendable part.
+- **In long sessions, keep what teaches the most.** What the person asked, what the agent reported and
+  what failed come before the output of commands that worked. (At first only the start and the end were
+  kept; see row 31.)

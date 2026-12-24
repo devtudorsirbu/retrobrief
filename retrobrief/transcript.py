@@ -33,6 +33,7 @@ class Event:
     text: str
     is_error: bool = False
     time: str = field(default="", compare=False)  # like "2026-12-01T10:00:00.000Z", so it sorts as text
+    call: str = field(default="", compare=False)  # the same for a tool call and its result
 
 
 @dataclass(frozen=True)
@@ -100,7 +101,8 @@ def _events_from_user(record: dict) -> list[Event]:
         if not isinstance(block, dict):
             continue
         if block.get("type") == "tool_result":
-            events.append(Event("result", _block_text(block.get("content")).strip(), bool(block.get("is_error"))))
+            text = _block_text(block.get("content")).strip()
+            events.append(Event("result", text, bool(block.get("is_error")), call=_text(block.get("tool_use_id"))))
         elif block.get("type") == "text" and (text := persons_text(_text(block.get("text")))):
             events.append(Event("prompt", text))
     return events
@@ -115,7 +117,8 @@ def _events_from_assistant(record: dict) -> list[Event]:
         if block.get("type") == "text" and _text(block.get("text")):
             events.append(Event("say", _text(block.get("text"))))
         elif block.get("type") == "tool_use":
-            events.append(Event("tool", _summarize_tool(block.get("name", "tool"), block.get("input"))))
+            text = _summarize_tool(block.get("name", "tool"), block.get("input"))
+            events.append(Event("tool", text, call=_text(block.get("id"))))
     return events
 
 

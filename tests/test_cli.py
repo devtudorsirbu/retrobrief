@@ -357,12 +357,36 @@ class RetroNewTest(CliCase):
         self.assertEqual(self.run_cli("list")[0], 0)
         self.assertEqual((self.retros / "abc123.md").read_text(), "my own notes")
 
+    def test_can_stay_within_one_project(self):
+        other = self.sessions / "-work-Side-Project"
+        other.mkdir()
+        shutil.copy(FIXTURE, other / "side01.jsonl")
+        os.utime(other / "side01.jsonl", (HOUR_AGO, HOUR_AGO))
+        _, out, _ = self.run_new("--yes", "--project", "side project")  # a space is a "-" in the folder's name
+        self.assertEqual([p.stem for p in self.retros.glob("*.md")], ["side01"])
+        self.assertIn("Will write 1 retro with", out)
+        _, out, _ = self.run_new("--yes", "--project", "side project")
+        self.assertIn("Skipped: 1 already have a retro.", out)
+        self.assertEqual(self.run_cli("list", "--project", "Side Project")[1].count("steps"), 1)
+
+    def test_says_so_when_no_folder_has_that_name(self):
+        code, out, _ = self.run_new("--yes", "--project", "nothing-like-it")
+        self.assertEqual((code, self.model_calls), (0, 0))
+        self.assertIn('No sessions in a project folder with "nothing-like-it" in its name', out)
+
+    def test_the_plan_names_the_project_of_each_session(self):
+        _, out, _ = self.run_new(answer="n\n")
+        self.assertRegex(out, r"abc123 .* steps  app  ")
+
     def test_needs_either_a_session_or_new(self):
         code, _, err = self.run_cli("retro")
         self.assertEqual(code, 1)
         self.assertIn("session id or --new", err)
         code, _, err = self.run_cli("retro", "abc", "--new")
         self.assertEqual(code, 1)
+        code, _, err = self.run_cli("retro", "abc", "--project", "app")
+        self.assertEqual((code, self.model_calls), (1, 0))
+        self.assertIn("--project only works with --new", err)
         code, _, err = self.run_cli("retro", "--new", "--limit", "0")
         self.assertEqual(code, 1)
         self.assertIn("--limit must be 1 or more", err)

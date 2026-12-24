@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -37,8 +39,13 @@ def briefed_dir() -> Path:
     return Path(os.environ.get("RETROBRIEF_STATE_DIR", Path.home() / ".retrobrief" / "briefed"))
 
 
-def _session_files() -> list[Path]:
+def _session_files(project: str | None = None) -> list[Path]:
+    """All session files, newest first. With a project, only from folders with that text in their name."""
     files = [p for p in sessions_dir().glob("*/*.jsonl") if p.is_file()]
+    if project:
+        # Claude Code names a session folder after the project's path, with "-" for all but plain letters and digits.
+        wanted = re.sub(r"[^a-z0-9]", "-", project.lower())
+        files = [p for p in files if wanted in p.parent.name.lower()]
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
@@ -77,19 +84,21 @@ def _steps_since_retro(path: Path, session: Session | None = None) -> int:
     return sum(event.time > covered for event in (session or load_session(path)).events)
 
 
+def _steps_project_title(session: Session, folder: str = "") -> str:
+    project = Path(session.cwd).name or folder
+    return f"{len(session.events):>5} steps  {project[:16]:<16}  {session.title}"
+
+
 def cmd_list(args: argparse.Namespace) -> int:
     shown = 0
-    for path in _session_files():
-        if args.project and args.project.lower() not in path.parent.name.lower():
-            continue
+    for path in _session_files(args.project):
         session = load_session(path)
         if not session.events:
             continue
         mark = " "
         if _retro_file(session.id).exists():
             mark = "↻" if _steps_since_retro(path, session) >= DEFAULT_MIN_STEPS else "✓"
-        project = Path(session.cwd).name if session.cwd else path.parent.name
-        print(f"{mark} {session.id[:8]}  {session.started[:10]}  {len(session.events):>5} steps  {project[:16]:<16}  {session.title}")
+        print(f"{mark} {session.id[:8]}  {session.started[:10]}  {_steps_project_title(session, path.parent.name)}")
         shown += 1
         if shown >= args.limit:
             break
@@ -98,8 +107,8 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def _sessions_needing_retros(limit: int, min_steps: int) -> tuple[list[tuple[Session, int]], dict[str, int]]:
-    """The newest finished sessions that need a retro, and how many were skipped for each reason.
+def _sessions_needing_retros(paths: list[Path], limit: int, min_steps: int) -> tuple[list[tuple[Session, int]], dict[str, int]]:
+    """The first of these sessions that are finished and need a retro, and how many were skipped for each reason.
 
     Each comes with its number of steps since its retro: 0 means it has none yet. A session that went on
     after its retro needs an update once it has min_steps new steps, the same as for a new session.
@@ -107,7 +116,7 @@ def _sessions_needing_retros(limit: int, min_steps: int) -> tuple[list[tuple[Ses
     chosen: list[tuple[Session, int]] = []
     skipped = {"have": 0, "short": 0, "running": 0}
     running_since = time.time() - IN_PROGRESS_SECONDS
-    for path in _session_files():
+    for path in paths:
         if len(chosen) >= limit:
             break
         has_retro = _retro_file(path.stem).exists()
@@ -149,12 +158,17 @@ def _write_and_update(write: str, new: int, update: str, updates: int) -> str:
 
 
 def _update_or_make(session: Session, model: Model, update: bool) -> Path:
-    earlier = read_retro(_retro_file(session.id)) if update else None
+    file = _retro_file(session.id)
+    earlier = replace(read_retro(file), ended=_covers_until(file)) if update else None
     return write_retro(make_retro(session, model, earlier), retros_dir())
 
 
 def _retro_new(args: argparse.Namespace, model_factory: ModelFactory) -> int:
-    sessions, skipped = _sessions_needing_retros(args.limit, args.min_steps)
+    paths = _session_files(args.project)
+    if args.project and not paths:
+        print(f'No sessions in a project folder with "{args.project}" in its name.')
+        return 0
+    sessions, skipped = _sessions_needing_retros(paths, args.limit, args.min_steps)
     reasons = [f"{skipped['have']} already have a retro", f"{skipped['short']} under {args.min_steps} steps",
                f"{skipped['running']} changed in the last {IN_PROGRESS_SECONDS // 60} minutes (may still be running)"]
     noted = [reason for reason in reasons if not reason.startswith("0 ")]
@@ -169,7 +183,7 @@ def _retro_new(args: argparse.Namespace, model_factory: ModelFactory) -> int:
     print(f"Will {plan} with {args.provider} ({model_name}), {_count(len(sessions), 'model call')}:")
     for session, new_steps in sessions:
         since = f"  ({_count(new_steps, 'new step')} since its retro)" if new_steps else ""
-        print(f"  {session.id[:8]}  {len(session.events):>5} steps  {session.title}{since}")
+        print(f"  {session.id[:8]}  {_steps_project_title(session)}{since}")
     if not args.yes and not _confirm("Continue? [y/N] "):
         return 0
     model = model_factory(args.provider, args.model)
@@ -190,6 +204,8 @@ def _retro_new(args: argparse.Namespace, model_factory: ModelFactory) -> int:
 def cmd_retro(args: argparse.Namespace, model_factory: ModelFactory) -> int:
     if bool(args.session) == bool(args.new):
         raise ValueError("Give either a session id or --new.")
+    if args.project and not args.new:
+        raise ValueError("--project only works with --new.")
     if args.new and (args.limit < 1 or args.min_steps < 0):
         raise ValueError("--limit must be 1 or more, and --min-steps 0 or more.")
     if args.new:
@@ -258,6 +274,7 @@ def _parser() -> argparse.ArgumentParser:
     retro = sub.add_parser("retro", help="write a retro of a finished session")
     retro.add_argument("session", nargs="?", help="session id or its first characters")
     retro.add_argument("--new", action="store_true", help="write retros for recent sessions without one, and update those of sessions that went on")
+    retro.add_argument("--project", help="with --new: only folders whose name contains this text")
     retro.add_argument("--limit", type=int, default=DEFAULT_NEW_LIMIT,
                        help=f"with --new: at most this many retros (default {DEFAULT_NEW_LIMIT})")
     retro.add_argument("--min-steps", type=int, default=DEFAULT_MIN_STEPS,

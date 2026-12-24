@@ -61,7 +61,7 @@ WRITE LOOP  (you run: retrobrief retro <session>, or retro --new for several)
             │
             ▼
   redact.py       redact     remove keys, tokens, passwords, emails
-  digest.py       condense   shorten long outputs; keep start and end
+  digest.py       condense   shorten long outputs; keep what teaches the most
             │
             ▼
   retro.py     ask model  "turn this log into a retro in this format"
@@ -139,9 +139,32 @@ shape can still get through.
 
 A model can only read so much text at once, and longer input costs more. A long
 session can hold megabytes of tool output. So `digest.py` gives every event a size
-limit and the whole log a total limit (60,000 characters). If the log is still too
-long, it keeps the **start** (where the goal is stated) and the **end** (where the
-outcome shows) and drops the middle.
+limit and the whole log a total limit (60,000 characters).
+
+If the log is still too long, some steps have to go. The first version kept the start and the end and
+dropped the middle, but that is where most of the work happens: of a real session with 22 messages from
+the person, 6 were left. Now each kind of step gets a share of the room:
+
+| Kind of step | Share |
+|---|---|
+| What the person asked | 30% |
+| What failed: the call, the error, and what the agent said next | 17% |
+| What the agent reported at the end of each turn | 17% |
+| Claude Code's recaps after compacting | 15% |
+| Whole steps from the start and the end | 12% |
+| Other things the agent said | 9% |
+
+A kind that needs less leaves the rest to the others. A kind that needs more gets shorter steps first, and
+only then are some left out, evenly over the session. The same error counts once. The log says how many
+steps are missing at each place, so the model knows.
+
+| Invented sessions, 3 of each size | Messages kept, before → after | Errors kept, before → after |
+|---|---|---|
+| 816 steps | 15 → 84 of 84 | 12 → 44 of 44 |
+| 3,079 steps | 11 → 323 of 323 | 13 → 87 of 178 |
+| 4,138 steps | 17 → 395 of 431 | 13 → 85 of 238 |
+
+This counts what reaches the model. Whether the retros get better has not been measured yet.
 
 ### 4.4 A model as a summarizer with a fixed format
 
@@ -278,7 +301,7 @@ every step after it is new. (Retros from before `ended` existed go by the date o
 `retro <session>` updates it after any new step.
 
 An update isn't a rewrite from scratch, for two reasons. You may have corrected the retro by hand, and
-the log of a long session leaves out its middle. So the model gets the earlier retro along with the
+the log of a long session leaves out many steps. So the new steps get two thirds of the room, and the model gets the earlier retro along with the
 log, and is told to trust it on the earlier steps. The earlier version is also saved in the `old`
 folder. If the model call fails, nothing changes.
 
@@ -335,15 +358,15 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 168 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 171 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
-| `retrobrief/digest.py` | 47 | Label, shorten and budget the events into one text log |
-| `retrobrief/retro.py` | 159 | Prompt template, reply parsing, save/load Markdown with front matter |
+| `retrobrief/digest.py` | 159 | Label, shorten and budget the events into one text log |
+| `retrobrief/retro.py` | 160 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
-| `retrobrief/cli.py` | 300 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1573 | 154 tests, one file per module; run `python3 -m unittest` |
+| `retrobrief/cli.py` | 317 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
+| `tests/` | 1721 | 168 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
@@ -362,7 +385,7 @@ changed after creation, so no function can quietly alter data another one relies
 | Python standard library only | No install step; nothing to break | We wrote BM25 and redaction by hand instead of using libraries |
 | Claude Code as the default model | Your sessions already live with that provider, and you're signed in | Each retro uses some of your Claude usage |
 | Redact before sending, not after | A secret never reaches the model at all | Pattern matching can miss unusual secrets |
-| Keep the start and end of long sessions | Goal at the start, outcome at the end | Lessons from the middle of a very long session can be lost |
+| In long sessions, keep messages, reports and errors | That is where the lessons are | Most of the output of commands that worked is left out |
 | Model writes, code searches | Writing needs judgment; searching needs speed | Search matches words, not meaning |
 | Hook offers one line per retro; Claude reads the file | Claude can tell which note fits, words can't | One extra step for Claude, and a permission to set up |
 | Hook never blocks | A helper should never get in your way | A broken hook fails quietly (only stderr shows it) |

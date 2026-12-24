@@ -104,7 +104,8 @@ def make_retro(session: Session, model: Model, earlier: Retro | None = None) -> 
     title = redact(session.title)
     project = redact(_display_path(session.cwd))
     known = EARLIER.format(title=redact(earlier.title), body=redact(earlier.body)) if earlier else ""
-    prompt = PROMPT.format(title=title, project=project or "unknown", earlier=known, digest=build_digest(session))
+    log = build_digest(session, covered=earlier.ended if earlier else "")
+    prompt = PROMPT.format(title=title, project=project or "unknown", earlier=known, digest=log)
     reply = model(prompt)
     if not reply or not reply.strip():
         raise ValueError("The model returned an empty reply.")
