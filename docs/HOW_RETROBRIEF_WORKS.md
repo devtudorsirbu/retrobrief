@@ -236,7 +236,12 @@ quote error codes exactly, because the search needs them: the retro described an
 So a session of 2,000 steps or more gets 240,000 characters, and all others keep 90,000. The plan of
 `retro --new` marks these sessions, because they cost about twice as much. In an update only the new steps
 count: the earlier retro already has the rest, so a small update of a long session keeps the normal price.
-The prices are estimates, and no retro has been written with the bigger log yet.
+The prices are estimates, and no retro has been written with the bigger log yet. What reaches the model was
+checked on the two real sessions of the tests above. Of 24 details that had been missing from a log or a retro,
+17 are fully in the bigger log, 6 in part and 1 not at all.
+
+That check also found a recap that was wrong about an error: the output of the commands showed something else.
+So the model is told to go by the steps themselves where a recap says something different.
 
 ### 4.4 A model as a summarizer with a fixed format
 
@@ -433,7 +438,7 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/transcript.py` | 219 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 250 | Label, shorten and budget the events into one text log |
-| `retrobrief/retro.py` | 169 | Prompt template, reply parsing, save/load Markdown with front matter |
+| `retrobrief/retro.py` | 170 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |

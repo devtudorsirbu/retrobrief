@@ -50,7 +50,8 @@ Tags: 3 to 6 lowercase comma-separated topic tags
 Be specific and brief. Claim only what the log shows: if two of five pages were tested, don't write that the \
 pages were tested. Where the log says that steps are left out, don't guess what happened there: give a \
 command as one that works only if the log shows that it did. Write a name, such as a function or a setting, \
-only if the log shows all of it. A setting outside the code, such as one on a website, may have changed since: write that \
+only if the log shows all of it. A SUMMARY can be wrong: where a RESULT or another step says something \
+else, go by that. A setting outside the code, such as one on a website, may have changed since: write that \
 it was so at the time. Never include secrets, personal data or email addresses.
 
 Session title: {title}
