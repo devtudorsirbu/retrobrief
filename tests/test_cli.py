@@ -303,6 +303,18 @@ class RetroNewTest(CliCase):
         self.run_new("--yes")
         self.assertEqual(self.model_calls, 2)  # up to date again
 
+    def test_the_plan_marks_long_sessions_because_they_cost_more(self):
+        mark, steps = "(long session: about twice the price)", len(load_session(FIXTURE).events)
+        with unittest.mock.patch("retrobrief.digest.LONG_SESSION_STEPS", steps + 1):
+            with unittest.mock.patch("builtins.input", return_value="n"):
+                self.assertNotIn(mark, self.run_new()[1])
+                self.go_on(steps=1)
+                self.assertIn(mark, self.run_new()[1])
+            self.assertIn(mark, self.run_cli("retro", "abc123")[2])
+            self.go_on(steps=4)  # an update: only the new steps count
+            self.assertNotIn(mark, "".join(self.run_new("--yes")[1:]))
+            self.assertIn(mark, self.run_cli("retro", "abc123", "--force")[2])  # everything again
+
     def test_a_few_new_steps_are_not_worth_an_update(self):
         self.run_new("--yes")
         self.go_on(steps=2)

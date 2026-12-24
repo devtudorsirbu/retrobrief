@@ -12,6 +12,8 @@ from retrobrief.redact import redact
 from retrobrief.transcript import Event, Session
 
 DEFAULT_MAX_CHARS = 90_000
+# A very long session doesn't fit in that. It gets a bigger log, and its retro costs about twice as much.
+LONG_SESSION_STEPS, LONG_SESSION_MAX_CHARS = 2000, 240_000
 EVENT_MAX_CHARS = {"prompt": 2000, "summary": 2000, "say": 1200, "tool": 300, "result": 600}
 # These say the most, so they may be longer: the agent's report at the end of a turn, an error, and the last of
 # Claude Code's recaps after compacting, which covers everything before it.
@@ -224,13 +226,20 @@ def _join(kept: dict[int, str], count: int) -> str:
     return "\n".join(lines)
 
 
-def build_digest(session: Session, max_chars: int = DEFAULT_MAX_CHARS, covered: str = "") -> str:
+def is_long(steps: int) -> bool:
+    """Whether this many steps get the bigger log. In an update only the new ones count: the earlier retro has the rest."""
+    return steps >= LONG_SESSION_STEPS
+
+
+def build_digest(session: Session, max_chars: int | None = None, covered: str = "") -> str:
     """The session as a log. If an earlier retro covered it until some time, the steps after that get most of the room."""
     events = list(session.events)
     asked = next((index for index, event in enumerate(events) if event.kind == "prompt"), len(events))
     texts = [redact(_recap(event.text, first=index < asked) if event.kind == "summary" else event.text)
              for index, event in enumerate(events)]
     new = next((index for index, event in enumerate(events) if event.time > covered), len(events)) if covered else 0
+    if max_chars is None:
+        max_chars = LONG_SESSION_MAX_CHARS if is_long(len(events) - new) else DEFAULT_MAX_CHARS
     if not new:
         return _log(events, texts, max_chars)
     room = max_chars - len(NEW_STEPS) - 2

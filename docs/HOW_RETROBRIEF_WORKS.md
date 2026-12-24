@@ -145,7 +145,7 @@ shape can still get through.
 
 A model can only read so much text at once, and longer input costs more. A long
 session can hold megabytes of tool output. So `digest.py` gives every event a size
-limit and the whole log a total limit (90,000 characters).
+limit and the whole log a total limit: 90,000 characters, or 240,000 for a session of 2,000 steps or more.
 
 If the log is still too long, some steps have to go. The first version kept the start and the end and
 dropped the middle, but that is where most of the work happens: of a real session with 22 messages from
@@ -225,7 +225,18 @@ are now cut between words, and the model is told to leave out a name it can't se
 quote error codes exactly, because the search needs them: the retro described an error but left out its code.
 
 **Room matters as well.** In the earlier test, a log of 150,000 characters had 42 of the 94, and one of
-240,000 had 53. A retro of a very long session will miss things as long as its log has 90,000.
+240,000 had 53. A later test with 73 facts, after all messages were read, gave the same picture:
+
+| Characters in the log | Estimated price of a retro | 3,079 steps | 4,138 steps |
+|---|---|---|---|
+| 90,000 | 12 cents | 20 facts | 20 facts |
+| 150,000 | 18 cents | 37 facts | 27 facts |
+| 240,000 | 25 cents | 50 facts | 43 facts |
+
+So a session of 2,000 steps or more gets 240,000 characters, and all others keep 90,000. The plan of
+`retro --new` marks these sessions, because they cost about twice as much. In an update only the new steps
+count: the earlier retro already has the rest, so a small update of a long session keeps the normal price.
+The prices are estimates, and no retro has been written with the bigger log yet.
 
 ### 4.4 A model as a summarizer with a fixed format
 
@@ -421,13 +432,13 @@ received a Retrobrief note, quoted its first line and the right retro title.
 |---|---|---|
 | `retrobrief/transcript.py` | 219 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
-| `retrobrief/digest.py` | 241 | Label, shorten and budget the events into one text log |
+| `retrobrief/digest.py` | 250 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 169 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
-| `retrobrief/cli.py` | 328 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1950 | 191 tests, one file per module; run `python3 -m unittest` |
+| `retrobrief/cli.py` | 334 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
+| `tests/` | 1978 | 194 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

@@ -5,6 +5,7 @@ import re
 import unittest
 
 from retrobrief.digest import DEFAULT_MAX_CHARS as MAX
+from retrobrief.digest import LONG_SESSION_MAX_CHARS as LONG_MAX
 from retrobrief.digest import build_digest
 from retrobrief.transcript import Event, Session
 
@@ -127,7 +128,7 @@ class LongSessionTest(unittest.TestCase):
 
     def test_with_too_many_messages_it_keeps_some_from_every_part(self):
         events = [Event("prompt", f"Request {n}: " + "please " * 40) for n in range(3000)]
-        digest = build_digest(session(*events))
+        digest = build_digest(session(*events), max_chars=MAX)
         kept = [int(n) for n in re.findall(r"Request (\d+):", digest)]
         self.assertLessEqual(len(digest), MAX)
         self.assertEqual((kept[0], kept[-1]), (0, 2999))
@@ -204,6 +205,21 @@ class LongSessionTest(unittest.TestCase):
         self.assertNotIn("old Request", after)
         self.assertEqual(sum(f"new Request {n}:" in after for n in range(60)), 60)
         self.assertLessEqual(len(digest), MAX)
+
+    def test_only_a_very_long_session_gets_the_bigger_log(self):
+        # A bigger log costs more, so shorter sessions keep the normal one.
+        def size(steps: int, **extra) -> int:
+            return len(build_digest(session(*(Event("prompt", f"{n} " + "word " * 60, **extra) for n in range(steps)))))
+
+        self.assertLessEqual(size(1999), MAX)
+        self.assertGreater(size(2000), 0.9 * LONG_MAX)
+        self.assertLessEqual(size(2000), LONG_MAX)
+
+    def test_in_an_update_only_the_new_steps_count(self):
+        old, new = ([Event("prompt", f"{day} {n} " + "word " * 60, time=f"2026-12-0{day}T10:00:00.000Z") for n in range(2500)] for day in (1, 2))
+        covered = "2026-12-01T10:00:00.000Z"
+        self.assertLessEqual(len(build_digest(session(*old, *new[:100]), covered=covered)), MAX)
+        self.assertGreater(len(build_digest(session(*old, *new), covered=covered)), 0.9 * LONG_MAX)
 
     def test_never_goes_over_the_limit(self):
         chance = random.Random(7)

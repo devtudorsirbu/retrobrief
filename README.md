@@ -69,6 +69,9 @@ It skips sessions under 20 steps, and sessions changed in the last 10 minutes, w
 running. A session that already has a retro is skipped too, unless you went on with it for 20 steps or
 more. Then the retro is brought up to date.
 
+A session of 2,000 steps or more needs a longer log, so its retro costs about twice as much. The list
+marks these sessions with "long session: about twice the price".
+
 Without `--project` it looks at the sessions of all your projects, whichever folder you are in. All
 retros go into one library, so check the projects in the list before you say yes.
 

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from retrobrief.digest import is_long
 from retrobrief.hook import build_context, run_hook
 from retrobrief.models import DEFAULT_MODELS, make_model
 from retrobrief.retro import Model, make_retro, read_retro, write_retro
@@ -161,6 +162,10 @@ def _count(number: int, word: str) -> str:
     return f"{number} {word}{'' if number == 1 else 's'}"
 
 
+def _price_mark(steps: int) -> str:
+    return "  (long session: about twice the price)" if is_long(steps) else ""
+
+
 def _write_and_update(write: str, new: int, update: str, updates: int) -> str:
     """Like "Wrote 2 retros", "Updated 1 retro" or "Wrote 2 retros and updated 1"."""
     if not updates:
@@ -194,7 +199,7 @@ def _retro_new(args: argparse.Namespace, model_factory: ModelFactory) -> int:
     print(f"Will {plan} with {args.provider} ({model_name}), {_count(len(sessions), 'model call')}:")
     for session, new_steps in sessions:
         since = f"  ({_count(new_steps, 'new step')} since its retro)" if new_steps else ""
-        print(f"  {session.id[:8]}  {_steps_project_title(session)}{since}")
+        print(f"  {session.id[:8]}  {_steps_project_title(session)}{since}{_price_mark(new_steps or len(session.events))}")
     if not args.yes and not _confirm("Continue? [y/N] "):
         return 0
     model = model_factory(args.provider, args.model)
@@ -229,7 +234,8 @@ def cmd_retro(args: argparse.Namespace, model_factory: ModelFactory) -> int:
         print(f"Retro already exists: {target} (use --force to rewrite it)")
         return 0
     since = f", {new_steps} new since its retro" if update else ""
-    print(f"Reading '{session.title}' ({len(session.events)} steps{since}) with {args.provider}…", file=sys.stderr)
+    mark = _price_mark(new_steps if update else len(session.events))
+    print(f"Reading '{session.title}' ({len(session.events)} steps{since}) with {args.provider}…{mark}", file=sys.stderr)
     print(f"Saved {_update_or_make(session, model_factory(args.provider, args.model), update)}")
     return 0
 
