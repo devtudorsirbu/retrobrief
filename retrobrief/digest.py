@@ -9,14 +9,15 @@ from __future__ import annotations
 from retrobrief.redact import redact
 from retrobrief.transcript import Event, Session
 
-DEFAULT_MAX_CHARS = 60_000
+DEFAULT_MAX_CHARS = 90_000
 EVENT_MAX_CHARS = {"prompt": 2000, "summary": 2000, "say": 1200, "tool": 300, "result": 600}
-# Claude Code's recap after compacting covers everything before it, so the last one in a long session says the most.
-LAST_SUMMARY_MAX_CHARS = 6000
+# These say the most, so they may be longer: the agent's report at the end of a turn, an error, and the last of
+# Claude Code's recaps after compacting, which covers everything before it.
+REPORT_MAX_CHARS, ERROR_MAX_CHARS, LAST_SUMMARY_MAX_CHARS = 4000, 1500, 6000
 LABELS = {"prompt": "USER", "summary": "SUMMARY", "say": "AGENT", "tool": "TOOL", "result": "RESULT"}
 # How the room is divided, most important first. A kind that needs less leaves the rest to the others.
 # The ends are whole steps from the start and the end of the session.
-ASKED, RECAPS, REPORTED, FAILED, SAID, ENDS = 0.30, 0.15, 0.17, 0.17, 0.09, 0.12
+ASKED, RECAPS, REPORTED, FAILED, SAID, ENDS = 0.25, 0.12, 0.38, 0.13, 0.06, 0.06
 # A kind that doesn't fit in its room first gets shorter steps. Only if the shortest don't fit either are some left out.
 SCALES = (1, 0.8, 0.6, 0.45, 0.35, 0.25, 0.18, 0.125)
 MARK_ROOM = len("[… 9999 steps omitted …]\n")
@@ -84,14 +85,21 @@ def _divide(room: int, needs: list[float], shares: list[float]) -> list[int]:
     return given
 
 
-def _shorten_log(events: list[Event], texts: list[str], room: int) -> str:
-    """The log in at most this many characters: the steps that teach the most, in their order."""
+def _log(events: list[Event], texts: list[str], room: int) -> str:
+    """The log in at most this many characters. If it is too long: the steps that teach the most, in their order."""
     summaries = [[index] for index, event in enumerate(events) if event.kind == "summary"]
+    limits = [ERROR_MAX_CHARS if event.is_error else EVENT_MAX_CHARS[event.kind] for event in events]
+    for [index] in _reports(events):
+        limits[index] = REPORT_MAX_CHARS
+    for [index] in summaries[-1:]:
+        limits[index] = LAST_SUMMARY_MAX_CHARS
 
     def line(index: int, scale: float = 1) -> str:
-        is_last_summary = summaries and index == summaries[-1][0]
-        limit = LAST_SUMMARY_MAX_CHARS if is_last_summary else EVENT_MAX_CHARS[events[index].kind]
-        return f"{_label(events[index])}: {_shorten(texts[index], int(limit * scale))}"
+        return f"{_label(events[index])}: {_shorten(texts[index], int(limits[index] * scale))}"
+
+    lines = [line(index) for index in range(len(events))]
+    if sum(len(line) + 1 for line in lines) <= room:
+        return "\n".join(lines)
 
     def cost(units: list[Unit], scale: float) -> int:
         return sum(len(line(index, scale)) + 1 + MARK_ROOM for unit in units for index in unit)
@@ -117,7 +125,7 @@ def _shorten_log(events: list[Event], texts: list[str], room: int) -> str:
     left = room - len(_join(kept, len(events)))
     for places, limit in ((range(len(events)), left // 2), (range(len(events) - 1, -1, -1), left - left // 2)):
         for index in places:
-            whole = line(index)
+            whole = lines[index]
             extra = len(whole) - len(kept[index]) if index in kept else len(whole) + 1
             if extra > limit:
                 break
@@ -135,13 +143,6 @@ def _join(kept: dict[int, str], count: int) -> str:
             lines.append(kept[index])
         previous = index
     return "\n".join(lines)
-
-
-def _log(events: list[Event], texts: list[str], room: int) -> str:
-    lines = [f"{_label(event)}: {_shorten(text, EVENT_MAX_CHARS[event.kind])}" for event, text in zip(events, texts)]
-    if sum(len(line) + 1 for line in lines) <= room:
-        return "\n".join(lines)
-    return _shorten_log(events, texts, room)
 
 
 def build_digest(session: Session, max_chars: int = DEFAULT_MAX_CHARS, covered: str = "") -> str:

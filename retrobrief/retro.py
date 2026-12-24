@@ -33,16 +33,20 @@ A numbered list of the steps that moved the task forward. Name exact commands, f
 settings when they matter.
 
 ## Dead ends
-A bulleted list of what failed or wasted time, and what to do instead. Write "- None." if there were none.
+A bulleted list of what failed or wasted time. For each one, give the cause, and the fix or what to do \
+instead. If the log doesn't show the cause, say so. Write "- None." if there were none.
 
 ## Reusable tips
-Up to five bullets a future agent can apply to a similar task.
+Up to eight bullets, the most useful first. Begin with what the session found out about this project that \
+will matter again: a bug or a weak spot and where it is, how a part really works, a limit or a rule. Name \
+the files and settings, and say whether it was fixed. Then what a future agent can apply to a similar task.
 
 End with two lines:
 Title: a clear task title of at most 60 characters, like "Add Stripe webhooks to a Next.js app"
 Tags: 3 to 6 lowercase comma-separated topic tags
 
-Be specific and brief. Never include secrets, personal data or email addresses.
+Be specific and brief. Claim only what the log shows: if two of five pages were tested, don't write that the \
+pages were tested. Never include secrets, personal data or email addresses.
 
 Session title: {title}
 Project folder: {project}

@@ -84,8 +84,8 @@ A retro has these sections:
 ## Goal            what the person wanted
 ## Outcome         worked / partly / not, and why
 ## Steps that worked   exact commands, files and settings
-## Dead ends       what failed, and what to do instead
-## Reusable tips   up to five things to apply next time
+## Dead ends       what failed, why, and what to do instead
+## Reusable tips   what was found out about the project, and what to apply next time
 ```
 
 `brief` prints what Claude would receive for a task: one line for each retro that may fit, with

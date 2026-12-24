@@ -143,7 +143,7 @@ shape can still get through.
 
 A model can only read so much text at once, and longer input costs more. A long
 session can hold megabytes of tool output. So `digest.py` gives every event a size
-limit and the whole log a total limit (60,000 characters).
+limit and the whole log a total limit (90,000 characters).
 
 If the log is still too long, some steps have to go. The first version kept the start and the end and
 dropped the middle, but that is where most of the work happens: of a real session with 22 messages from
@@ -151,24 +151,33 @@ the person, 6 were left. Now each kind of step gets a share of the room:
 
 | Kind of step | Share |
 |---|---|
-| What the person asked | 30% |
-| What failed: the call, the error, and what the agent said next | 17% |
-| What the agent reported at the end of each turn | 17% |
-| Claude Code's recaps after compacting | 15% |
-| Whole steps from the start and the end | 12% |
-| Other things the agent said | 9% |
+| What the agent reported at the end of each turn | 38% |
+| What the person asked | 25% |
+| What failed: the call, the error, and what the agent said next | 13% |
+| Claude Code's recaps after compacting | 12% |
+| Other things the agent said | 6% |
+| Whole steps from the start and the end | 6% |
 
 A kind that needs less leaves the rest to the others. A kind that needs more gets shorter steps first, and
 only then are some left out, evenly over the session. The same error counts once. The log says how many
 steps are missing at each place, so the model knows.
 
-| Invented sessions, 3 of each size | Messages kept, before → after | Errors kept, before → after |
-|---|---|---|
-| 816 steps | 15 → 84 of 84 | 12 → 44 of 44 |
-| 3,079 steps | 11 → 323 of 323 | 13 → 87 of 178 |
-| 4,138 steps | 17 → 395 of 431 | 13 → 85 of 238 |
+| Invented sessions, 3 of each size | Messages, before → after | Reports, before → after | Errors, before → after |
+|---|---|---|---|
+| 816 steps | 17 → 79 of 79 | 17 → 79 of 79 | 14 → 56 of 56 |
+| 3,079 steps | 10 → 307 of 307 | 10 → 267 of 307 | 10 → 79 of 195 |
+| 4,138 steps | 13 → 426 of 426 | 13 → 284 of 426 | 10 → 77 of 250 |
 
-This counts what reaches the model. Whether the retros get better has not been measured yet.
+A step counts here if the start of it is there, so the table says nothing about details. The first try kept
+every report but cut each to 1,200 characters, and the retro of a real session of 816 steps showed what that
+costs. Of five lessons written down before the retro was made, it had three in full and one in part. It named
+a failure without its cause, and left out something the session had found out about the code. Such details
+sit in the middle of long reports. So a report may now have 4,000 characters, an error 1,500, and the whole log grew from 60,000
+to 90,000. In another real session, 98% of the lines in reports now reach the model, instead of 22%. A retro
+of a long session costs an estimated 2 to 3 cents more. The instructions also changed: they now ask for the
+cause of what failed, for what was found out about the project, and for no claim the log doesn't show.
+
+Whether the retros get better has not been measured yet.
 
 ### 4.4 A model as a summarizer with a fixed format
 
@@ -364,13 +373,13 @@ received a Retrobrief note, quoted its first line and the right retro title.
 |---|---|---|
 | `retrobrief/transcript.py` | 200 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
-| `retrobrief/digest.py` | 159 | Label, shorten and budget the events into one text log |
-| `retrobrief/retro.py` | 160 | Prompt template, reply parsing, save/load Markdown with front matter |
+| `retrobrief/digest.py` | 160 | Label, shorten and budget the events into one text log |
+| `retrobrief/retro.py` | 164 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
 | `retrobrief/cli.py` | 328 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show` and `hook` commands |
-| `tests/` | 1787 | 174 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 1806 | 176 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
