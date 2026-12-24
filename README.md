@@ -27,7 +27,8 @@ model you choose when you write a retro.
 
 ## Install
 
-Needs Python 3.10+ and [Claude Code](https://claude.com/claude-code). No other dependencies.
+Needs Python 3.10+, [Claude Code](https://claude.com/claude-code) and pipx, a tool that installs Python programs.
+If you don't have pipx yet ("command not found: pipx"), [get it first](#get-pipx).
 
 ```bash
 pipx install git+https://github.com/devtudorsirbu/retrobrief
@@ -47,9 +48,31 @@ retrobrief retro --new
 
 That's all: from now on, Claude gets offered your notes when they fit. `retrobrief setup --remove` turns it off again.
 
-`pipx` puts the `retrobrief` command on your path, usually in `~/.local/bin`. Plain
-`pip install git+https://github.com/devtudorsirbu/retrobrief` works too. From a clone, `python3 -m retrobrief` runs it
-without installing.
+### Get pipx
+
+On a Mac with [Homebrew](https://brew.sh):
+
+```bash
+brew install pipx
+```
+
+On Ubuntu 24.04 or newer:
+
+```bash
+sudo apt install pipx
+```
+
+For other systems, see [pipx's own guide](https://pipx.pypa.io/stable/how-to/install-pipx.html). Then let your terminal find
+the programs that pipx installs:
+
+```bash
+pipx ensurepath
+```
+
+**Open a new terminal window** and go on with the first step above.
+
+pipx puts the `retrobrief` command in `~/.local/bin`. Without pipx, `pip install` with the same address works inside a
+virtual environment. From a clone, `python3 -m retrobrief` runs it without installing.
 
 ## Quick start
 
