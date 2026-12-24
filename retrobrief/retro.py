@@ -37,16 +37,18 @@ A bulleted list of what failed or wasted time. For each one, give the cause, and
 instead. If the log doesn't show the cause, say so. Write "- None." if there were none.
 
 ## Reusable tips
-Up to eight bullets, the most useful first. Begin with what the session found out about this project that \
+Up to eight bullets, or twelve if the log says it is a long session, the most useful first. Begin with what the session found out about this project that \
 will matter again: a bug or a weak spot and where it is, how a part really works, a limit or a rule. Name \
-the files and settings, and say whether it was fixed. Then what a future agent can apply to a similar task.
+the files and settings, and say whether it was fixed. Then how the person wants things done, if they \
+corrected the agent or asked for it. Then what a future agent can apply to a similar task.
 
 End with two lines:
 Title: a clear task title of at most 60 characters, like "Add Stripe webhooks to a Next.js app"
 Tags: 3 to 6 lowercase comma-separated topic tags
 
 Be specific and brief. Claim only what the log shows: if two of five pages were tested, don't write that the \
-pages were tested. Never include secrets, personal data or email addresses.
+pages were tested. A setting outside the code, such as one on a website, may have changed since: write that \
+it was so at the time. Never include secrets, personal data or email addresses.
 
 Session title: {title}
 Project folder: {project}

@@ -177,7 +177,16 @@ to 90,000. In another real session, 98% of the lines in reports now reach the mo
 of a long session costs an estimated 2 to 3 cents more. The instructions also changed: they now ask for the
 cause of what failed, for what was found out about the project, and for no claim the log doesn't show.
 
-Whether the retros get better has not been measured yet.
+Then the retro of that session was written again, with one model call:
+
+| | First retro | New retro |
+|---|---|---|
+| Of the five lessons | 3 in full, 1 in part | 3 in full, 2 almost in full |
+| Claims that go too far | 1 | 0 |
+
+It also has new and correct facts, but it dropped a few useful points of the first one, such as how the person
+wanted things done. The instructions ask for that now, and allow a long session more tips. This is one
+session, and the changes were made because of it, so other sessions have to show whether they hold.
 
 ### 4.4 A model as a summarizer with a fixed format
 
@@ -374,7 +383,7 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/transcript.py` | 200 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 160 | Label, shorten and budget the events into one text log |
-| `retrobrief/retro.py` | 164 | Prompt template, reply parsing, save/load Markdown with front matter |
+| `retrobrief/retro.py` | 166 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
