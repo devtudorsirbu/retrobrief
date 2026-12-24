@@ -113,7 +113,8 @@ Claude Code also adds its own text to your turn, wrapped in tags such as
 `<system-reminder>`, `<task-notification>` and `<browser_instruction>`. In 60 real sessions,
 about one "user" prompt in five was only this kind of text. `transcript.py` removes these
 blocks (the list is `INJECTED_TAGS`) and keeps whatever you typed after them. Commands you
-ran yourself, such as `<bash-input>` and `<command-name>`, stay. When Claude Code compacts
+ran yourself, such as `<bash-input>` and `<command-name>`, stay. Text you pasted is wrapped in
+`<pasted_content>`. It stays too, and gives a session its title only if you typed nothing beside it. When Claude Code compacts
 a long session, it writes a summary into a `user` record marked `isCompactSummary`.
 Retrobrief keeps it, labelled `SUMMARY`, so the model doesn't read it as your words.
 
@@ -326,7 +327,9 @@ then runs the hook command with the title of one of your notes, which has to be 
 Code's own session files already hold both halves: the hook's offer is stored as an attachment, and opening a
 note is a tool call that names its file. `report.py` counts a note as opened only if this session was offered it
 and the tool call worked. A helper agent that opens it counts too: its steps are in the session's `subagents`
-folder. The report can't tell whether the note was of any use. For that, read the session.
+folder. The files in `briefed/` add one thing: in how many sessions the hook searched at all, also when nothing
+fitted. Without that, sessions from before the hook was on would make the notes look less used than they are.
+The report can't tell whether the note was of any use. For that, read the session.
 
 ---
 
@@ -463,17 +466,17 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 229 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 240 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 250 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 177 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
 | `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
-| `retrobrief/cli.py` | 400 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `doctor`, `report` and `hook` commands |
+| `retrobrief/cli.py` | 402 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `doctor`, `report` and `hook` commands |
 | `retrobrief/doctor.py` | 290 | Checks the settings, tries the hook, and says what to fix |
-| `retrobrief/report.py` | 108 | Counts which notes were offered and which Claude opened |
-| `tests/` | 2388 | 228 tests, one file per module; run `python3 -m unittest` |
+| `retrobrief/report.py` | 115 | Counts which notes were offered and which Claude opened |
+| `tests/` | 2426 | 230 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |

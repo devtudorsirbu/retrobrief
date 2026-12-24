@@ -224,6 +224,7 @@ $ retrobrief report --project shop
 Notes in the last 7 days, in folders with "shop" in their name
 
   12 sessions you worked in
+  9 where the hook searched your notes
   7 with offers: 15 offers of 9 different notes
   3 where Claude opened a note
 
@@ -234,8 +235,10 @@ How often Claude opened each note it was offered:
   …
 ```
 
-Then it lists the sessions where Claude opened a note, and the notes that were never offered. It counts what
-is in Claude Code's own session files, so it works for past weeks too, and makes no model call. It can't tell
+Then it lists the sessions where Claude opened a note, and the notes that were never offered. The hook doesn't
+search in sessions from before you turned it on, or where you only typed commands or very short messages, so
+compare with the second line and not the first. It counts what is in Claude Code's own session files, so it works
+for past weeks too, and makes no model call. It can't tell
 whether a note was of any use: for that, look at the sessions it lists.
 
 ### Or for one project

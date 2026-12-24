@@ -23,6 +23,9 @@ INJECTED_TAGS = (
 )
 # (?![\w-]) ends the tag name without backtracking into it, which \b would do on "artifact-…".
 INJECTED_BLOCK = re.compile(rf"\s*<({'|'.join(INJECTED_TAGS)})(?![\w-])[^>]*>.*?</\1>", re.DOTALL)
+# How Claude Code marks text that the person pasted into a message.
+PASTE = re.compile(r"<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>", re.DOTALL)
+LINE_MARK = re.compile(r"^(?:[#>⏺]+|[-*])\s+")  # a heading, a quote, a list item, or the dot before Claude's own text
 PICTURE = "[picture]"  # stands for a message that is only a picture
 # Titles that start like this are Claude Code's own text: the app can name a session after its browser instructions.
 NOT_A_TITLE = ("<", "# Claude in Chrome browser automation", PICTURE)
@@ -143,10 +146,18 @@ def _events_from_assistant(record: dict) -> list[Event]:
 EVENTS_FROM = {"user": _events_from_user, "assistant": _events_from_assistant, "attachment": _events_from_queue}
 
 
+def _title_line(prompt: str) -> str:
+    """The first line with words in it: the person's own words if there are any, or else what they pasted."""
+    text = PASTE.sub("", prompt).strip() or "\n".join(PASTE.findall(prompt)).strip()
+    if text.startswith(NOT_A_TITLE):
+        return ""
+    lines = (LINE_MARK.sub("", line.strip()) for line in text.splitlines())
+    return next((line for line in lines if re.search(r"\w", line) and not line.startswith("```")), "")
+
+
 def _first_prompt_title(events: list[Event]) -> str:
     for event in events:
-        if event.kind == "prompt" and not event.text.startswith(NOT_A_TITLE):
-            line = event.text.splitlines()[0]
+        if event.kind == "prompt" and (line := _title_line(event.text)):
             return line if len(line) <= TITLE_MAX_CHARS else line[: TITLE_MAX_CHARS - 1] + "…"
     return "(untitled session)"
 

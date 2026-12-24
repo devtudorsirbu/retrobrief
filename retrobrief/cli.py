@@ -316,7 +316,9 @@ def cmd_report(args: argparse.Namespace) -> int:
     if not uses:
         print(f"No sessions in {period}{where}.")
         return 0
-    print(f"Notes in {period}{where}\n\n{report(uses, {note.session_id: note.title for note in load_retros(retros_dir())})}")
+    notes = {note.session_id: note.title for note in load_retros(retros_dir())}
+    searched = {file.name for file in briefed_dir().glob("*")}
+    print(f"Notes in {period}{where}\n\n{report(uses, notes, searched)}")
     return 0
 
 

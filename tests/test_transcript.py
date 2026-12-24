@@ -62,6 +62,30 @@ class LoadSessionTest(unittest.TestCase):
             path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
             self.assertEqual(load_session(path).title, "Fix the signup page.")
 
+    def test_title_of_a_session_that_starts_with_a_paste(self):
+        def paste(text: str, end: str = "</pasted_content>") -> str:
+            return f'<pasted_content id="a1b2">\n{text}\n{end}'
+
+        long_line = "The order page " + "is slow " * 20
+        for first, title in (
+            (paste("⏺ The cart total is wrong.\n\n1. Add two items."), "The cart total is wrong."),
+            (paste("```\nTypeError: total is undefined\n```"), "TypeError: total is undefined"),
+            (paste("## Plan\nMove the button."), "Plan"),
+            (paste("The cart total is wrong.", '</pasted_content id="a1b2">'), "The cart total is wrong."),
+            (paste("Some long log") + "\n\nWhy is this slow?", "Why is this slow?"),  # the person's own words say more
+            ("Why is this slow?\n" + paste("Some long log"), "Why is this slow?"),
+            (paste("One") + "\n" + paste("Two"), "One"),
+            (paste(long_line), long_line[:79] + "…"),
+            (paste("<html><body>Hi</body></html>"), "Second message."),
+            (paste("---"), "Second message."),
+            ("<command-name>/clear</command-name>", "Second message."),
+        ):
+            with self.subTest(first=first[:60]), tempfile.TemporaryDirectory() as folder:
+                records = [{"type": "user", "message": {"role": "user", "content": text}} for text in (first, "Second message.")]
+                path = Path(folder) / "paste.jsonl"
+                path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+                self.assertEqual(load_session(path).title, title)
+
     def test_falls_back_to_first_prompt_when_no_title(self):
         lines = FIXTURE.read_text().splitlines()[1:]
         path = Path(self.id()).with_suffix(".jsonl").name

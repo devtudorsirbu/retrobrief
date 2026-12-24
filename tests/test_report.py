@@ -64,6 +64,20 @@ class ReportTest(CliCase):
         self.assertIn("1 of your 3 notes was not offered:\n  note3     Move the cart button", out)
         self.assertRegex(out, r"(?m)^ +one .*Fix the import\.  →  note1$")
 
+    def test_says_in_how_many_sessions_the_hook_searched(self):
+        # Sessions from before the hook was turned on say nothing about the notes.
+        self.add("before", ("ask", "Go."))
+        self.add("nothing-fitted", ("ask", "Go."))
+        self.assertIn("The hook didn't search in any of them.", self.report())
+        briefed = self.retros.parent / "briefed"
+        briefed.mkdir()
+        (briefed / "nothing-fitted").touch()
+        out = self.report()
+        self.assertRegex(out, r"(?m)^ +2 sessions you worked in\n +1 where the hook searched your notes$")
+        self.assertIn("No note fitted what you asked.", out)
+        self.add("offered", ("ask", "Go."), ("offer", ["note1"]))  # its record in briefed can be gone: it is kept for 30 days
+        self.assertRegex(self.report(), r"(?m)^ +3 sessions you worked in\n +2 where the hook searched your notes\n +1 with offers: ")
+
     def test_only_an_offered_note_counts_and_only_reading_it(self):
         self.add("one", ("open", "note1"), ("ask", "Go."), ("offer", ["note1", "note2"]), ("write", "note2"), ("open", "note3"))
         self.assertIn("0 where Claude opened a note", self.report())
@@ -129,7 +143,7 @@ class ReportTest(CliCase):
         with open(self.sessions / "-work-shop" / "one.jsonl", "a") as file:
             for attachment in (fake, {"type": "hook_additional_context", "content": None}, {"type": "hook_additional_context", "content": [3]}, None):
                 file.write("\n" + json.dumps({"type": "attachment", "attachment": attachment, "timestamp": ago(1)}))
-        self.assertIn("No notes were offered", self.report())
+        self.assertIn("The hook didn't search", self.report())
 
     def test_days_must_be_at_least_one(self):
         code, _, err = self.run_cli("report", "--days", "0")

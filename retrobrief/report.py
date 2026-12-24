@@ -75,8 +75,11 @@ def _cut(text: str) -> str:
     return text if len(text) <= MAX_TITLE_CHARS else text[:MAX_TITLE_CHARS].rsplit(" ", 1)[0] + "…"
 
 
-def report(uses: list[Use], notes: dict[str, str]) -> str:
-    """The report on these sessions. Notes are all notes there are now: id -> title."""
+def report(uses: list[Use], notes: dict[str, str], searched: set[str]) -> str:
+    """The report on these sessions. Notes are all notes there are now: id -> title.
+
+    Searched are the ids of sessions where the hook left a record, also if no note fitted.
+    """
     offered, opened, titles = Counter(), Counter(), {}
     for use in uses:
         titles.update(use.offered)
@@ -84,8 +87,12 @@ def report(uses: list[Use], notes: dict[str, str]) -> str:
         opened.update(use.opened)
     titles.update(notes)  # exact, but only there for notes that still exist
     lines = [f"  {_plural(len(uses), 'session')} you worked in"]
+    looked = sum(bool(use.offered) or use.session.id in searched for use in uses)
+    if not looked:
+        return "\n".join([*lines, "", "The hook didn't search in any of them. To see if it works: retrobrief doctor"])
+    lines.append(f"  {looked} where the hook searched your notes")
     if not offered:
-        return "\n".join([*lines, "", "No notes were offered. To see if the hook works: retrobrief doctor"])
+        return "\n".join([*lines, "", "No note fitted what you asked."])
     readers = [use for use in uses if use.opened]
     lines += [
         f"  {sum(bool(use.offered) for use in uses)} with offers: "
