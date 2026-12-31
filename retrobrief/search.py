@@ -65,6 +65,7 @@ EVERYDAY_WEIGHT = 0.5  # how much an everyday word counts in a prompt, next to 1
 # ("worktree", "migration" in a repo that uses them every day), so it counts as an everyday word.
 COMMON_MIN_RETROS, COMMON_SHARE = 20, 0.3
 BODY_CREDIT = 0.7  # what a prompt word found only in a retro's body is worth, next to 1 for its title and tags
+LINE_STRENGTH = 0.2  # how much of the prompt's best part a line must cover to be quoted in an offer
 # A long prompt is matched in parts of about this many different words, and its best part counts.
 # As a whole, every sentence about something else would count against a match.
 PART_WORDS = 16
@@ -225,7 +226,9 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
     How often a retro uses a word is left out of the strength, which decides if it fits at all: it
     would favour a project's everyday nouns, which a retro repeats, over the error message it
     quotes once. It does decide the order, with BM25. Many retros can mention the checkout page,
-    and the one about the checkout page must be among the few that are offered.
+    and the one about the checkout page must be among the few that are offered. The order goes by how
+    much a retro shares with one part, not by the share of that part: "then the demo page" would
+    otherwise beat a longer part that names the very branch and file a retro is about.
     """
     parts = prompt_parts(prompt)
     retros = load_retros(folder) if parts else []
@@ -235,8 +238,8 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
     idf = _rarity(set().union(*parts), docs)
     lengths = [sum(doc.values()) for doc in docs]
     average_length = sum(lengths) / len(lengths) if lengths else 0.0
-    best: dict[int, Match] = {}
-    rank: dict[int, float] = {}
+    strength: dict[int, float] = {}
+    rank: dict[int, tuple[float, dict[str, float]]] = {}  # and the words of the part it comes from
     for words in parts:
         known = [idf[word] for word in words if word in idf]
         if not known:
@@ -255,28 +258,31 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
             if shared <= everyday:
                 continue
             covered = sum(weights[word] * (1.0 if word in heading else BODY_CREDIT) for word in shared)
-            if index not in best or covered / whole > best[index].strength:
-                best[index] = Match(retro, covered / whole, weights)
-                rank[index] = sum(
-                    (min(weights[word], limit) if word in everyday else weights[word])
-                    * _emphasis(doc[word], lengths[index], average_length) for word in shared) / whole
-    return [best[index] for index in sorted(best, key=lambda index: rank[index], reverse=True)]
+            strength[index] = max(strength.get(index, 0.0), covered / whole)
+            score = sum((min(weights[word], limit) if word in everyday else weights[word])
+                        * _emphasis(doc[word], lengths[index], average_length) for word in shared)
+            if index not in rank or score > rank[index][0]:
+                rank[index] = score, weights
+    order = sorted(rank, key=lambda index: rank[index][0], reverse=True)
+    return [Match(retros[index], strength[index], rank[index][1]) for index in order]
 
 
 def best_line(match: Match, shown: str, limit: int) -> str:
     """The line of the retro that fits the prompt best, or "" if none says more about it than the text already shown.
 
-    A line needs a word of the prompt that isn't shown yet and isn't an everyday word. In a line over the limit,
-    the first sentences go if the rest fits as well, so that the part that fits isn't cut off.
+    A line needs two words of the prompt, one of which isn't shown yet and isn't an everyday word: with only one in
+    common, most lines are about something else. In a line over the limit, the first sentences go if the rest fits
+    as well, so that the part that fits isn't cut off.
     """
     def fit(text: str) -> float:
         return sum(match.words.get(word, 0.0) for word in set(_words(text)))
 
     known = EVERYDAY_STEMS | set(_words(shown))
-    best, best_fit = "", 0.0
+    best, best_fit = "", LINE_STRENGTH * sum(match.words.values())
     for raw in match.retro.body.splitlines():
         line = LIST_MARK.sub("", raw).strip()
-        if line and not line.startswith("#") and (set(_words(line)) & match.words.keys()) - known and fit(line) > best_fit:
+        shared = set(_words(line)) & match.words.keys()
+        if not line.startswith("#") and len(shared) > 1 and shared - known and fit(line) > best_fit:
             best, best_fit = line, fit(line)
     while len(best) > limit:
         rest = SENTENCE_END.split(best, maxsplit=1)[1:]

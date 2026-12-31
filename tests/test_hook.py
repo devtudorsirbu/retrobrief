@@ -520,6 +520,14 @@ class QuotedLineTest(unittest.TestCase):
     def test_an_everyday_word_is_no_reason_to_quote_a_line(self):
         self.assertNotIn("From the note", self.offer("start the nightly import of supplier prices"))
 
+    def test_one_word_in_common_is_no_reason_to_quote_a_line(self):
+        self.assertNotIn("From the note", self.offer("supplier prices on a laptop"))
+
+    def test_a_line_that_covers_little_of_the_prompt_is_not_quoted(self):
+        prompt = ("nightly supplier price imports: restart the queue, translate labels, resize thumbnails, export invoices, archive customers, "
+                  "rotate logos")
+        self.assertNotIn("From the note", self.offer(prompt))
+
     def test_a_line_that_fits_better_wins_over_an_earlier_one(self):
         body = "## Goal\nImport prices.\n\n## Dead ends\n- The comma was fine.\n- A decimal comma broke the parser.\n- A comma again."
         write_retro(Retro("prices1", "Add nightly supplier price imports", "~/p", "", (), body), self.folder)

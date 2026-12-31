@@ -136,7 +136,7 @@ class ReportTest(CliCase):
     def test_a_quoted_line_is_not_part_of_the_title(self):
         note = Retro("plain", "Fix it", "~/shop", "", (), 'The "decimal" comma broke the parser.')
         write_retro(note, self.retros)
-        offer = _briefing([Match(note, 1.0, {"decimal": 1.0})], self.retros)
+        offer = _briefing([Match(note, 1.0, {"decimal": 1.0, "comma": 1.0})], self.retros)
         self.assertIn('From the note: "The "decimal" comma', offer)
         self.assertEqual(_offers({"attachment": {"type": "hook_additional_context", "content": [offer]}}), {"plain": "Fix it"})
 

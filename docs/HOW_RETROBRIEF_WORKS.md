@@ -298,7 +298,9 @@ different question: "could this retro be about the same thing?" For that, `match
 A long prompt is cut into parts of about 16 different words, and its best part counts.
 
 Those two decide which retros **may** fit. BM25 then decides the **order**, because only three are
-offered: a retro that is about the checkout page comes before ones that mention it once.
+offered: a retro that is about the checkout page comes before ones that mention it once. The strength is a share
+of a part, but the order goes by how much a retro shares with one part. Otherwise a part of three words that fits
+fully would beat a long part that names the retro's own branch and files.
 
 ### 4.6 Claude Code hooks
 
@@ -453,8 +455,9 @@ have a retro called "Restyle a side menu to match newer settings pages".
    The hook knows a prompt is not the first from the
    session's state file (step 5). With no state file, or one it can't read, the prompt counts as
    the first. For each one it writes **one line**: the title, the session's date, its goal, the line of the
-   retro that fits the prompt best (`best_line()`, only if it says more than the title, goal and tags), its tags
-   and the full path of the file. A first paragraph tells Claude to read a file only if that session
+   retro that fits the prompt best, its tags
+   and the full path of the file. `best_line()` picks that line. It is left out if it says nothing more than the title,
+   goal and tags, or has only one word in common with the prompt. A first paragraph tells Claude to read a file only if that session
    worked on the same problem or part of the project. It also says that notes can be out of
    date, so if one disagrees with the project's own docs or code, Claude should trust those.
 5. It leaves out any retro this session was already offered, unless this prompt fits it much better: a strength
@@ -489,13 +492,13 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/digest.py` | 250 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 177 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
-| `retrobrief/search.py` | 286 | Load retros, stem words, rank them with BM25, and match them to prompts |
+| `retrobrief/search.py` | 292 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 170 | The `UserPromptSubmit` hook logic: which retros to offer, and the line that offers each |
 | `retrobrief/cli.py` | 462 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `setup`, `doctor`, `report` and `hook` commands |
 | `retrobrief/settings.py` | 304 | Finds the hook in Claude Code's settings, and turns it on or off |
 | `retrobrief/doctor.py` | 169 | Checks the settings, tries the hook, and says what to fix |
 | `retrobrief/report.py` | 115 | Counts which notes were offered and which Claude opened |
-| `tests/` | 2774 | 264 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 2803 | 268 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `baseline/compare.py` | 119 | Shows how the offers of two versions differ on your past messages, without a model |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
@@ -837,6 +840,16 @@ early and the other not at all. The causes, and what changed:
   offers instead of 5. Taking only "space" off the list was better than any rule.
 - **Filler words counted as topics.** About a hundred were missing from the list, such as "without", "everyone" and what is left of
   "doesn't". They brought in unrelated notes and made the right ones look weaker.
+
+Then that week's messages were replayed through the old and the new version. No automatic message got an offer any more,
+both missed notes came first, and nothing the person typed was skipped. Of 21 new offers, though, only 7 fitted at least
+partly, and two flaws came out:
+
+- **A short part beat a long one.** One useful note fell from the offers. The prompt named its branch and its migration, but
+  other notes fitted a part of a few words fully. The flaw is older than these changes, which only moved the
+  cuts between the parts. The order now goes by how much is shared.
+- **Many quoted lines were off topic.** In a practice library, 14 of the 17 quotes that shared one word with the prompt were off
+  topic, and 9 of the 13 that shared more were on it. So a quote now needs two words in common.
 
 `baseline/compare.py` shows the difference between two versions on your own messages. What only more use can tell:
 whether notes help in a project whose docs aren't as thorough.

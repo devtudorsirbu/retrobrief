@@ -160,6 +160,27 @@ class OrderTest(unittest.TestCase):
         self.assertEqual(self.first("I want to make the checkout better"), "z9")
 
 
+    LONG = ("Some work is still open since the review of last Tuesday. Branch perf/cache-supplier-lookup with migration 0207 waits for "
+            "approval, next to chore/prune-old-tokens and docs/handover-checklist, rebased on the staging snapshot. Merge them one by one, "
+            "regenerate the types, restart the preview, compare the bundle numbers with the previous deploy, then write the outcome, "
+            "the duration and the memory peak in the changelog. {}")
+
+    def test_a_part_that_names_the_retros_topic_beats_a_short_part_that_fits_fully(self):
+        for n, title in enumerate(("Rework the gallery page", "Gallery page captions", "Photo upload on the gallery page")):
+            self.add(f"a{n}", title, f"## Goal\n{title}.")
+        self.add("z9", "Speed up the price import", "## Goal\nCache the supplier lookup.\n\n## Outcome\nMigration 0207 waits on a branch since Tuesday.")
+        prompt = self.LONG.format("Then the gallery page.")
+        self.assertEqual(len(prompt_parts(prompt)[-1]), 2)  # "gallery" and "page" are a part of their own
+        self.assertEqual(self.first(prompt), "z9")
+        self.assertIn("0207", match_prompt(prompt, self.folder)[0].words)  # from the part that says most, not the first that fits
+        self.assertEqual(self.first("Then the gallery page."), "a0")
+
+    def test_the_strength_still_comes_from_the_best_part(self):
+        self.add("a0", "Rework the gallery page", "## Goal\nRework the gallery page.")
+        short, long = (match_prompt(prompt, self.folder)[0].strength for prompt in ("the gallery page", self.LONG.format("Then the gallery page.")))
+        self.assertAlmostEqual(short, long)
+
+
 class CommonWordsTest(unittest.TestCase):
     """In a big library, a word that many retros use names the project, not a topic."""
 
