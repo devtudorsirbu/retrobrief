@@ -226,9 +226,10 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
     How often a retro uses a word is left out of the strength, which decides if it fits at all: it
     would favour a project's everyday nouns, which a retro repeats, over the error message it
     quotes once. It does decide the order, with BM25. Many retros can mention the checkout page,
-    and the one about the checkout page must be among the few that are offered. The order goes by how
-    much a retro shares with one part, not by the share of that part: "then the demo page" would
-    otherwise beat a longer part that names the very branch and file a retro is about.
+    and the one about the checkout page must be among the few that are offered. The order weighs
+    two things evenly: how much a retro shares with one part, and what share of that part it is. By
+    share alone, "then the demo page" beats a longer part that names the very branch a retro is about.
+    By amount alone, a few chance words in a long part beat the one line that says what the task is.
     """
     parts = prompt_parts(prompt)
     retros = load_retros(folder) if parts else []
@@ -260,7 +261,7 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
             covered = sum(weights[word] * (1.0 if word in heading else BODY_CREDIT) for word in shared)
             strength[index] = max(strength.get(index, 0.0), covered / whole)
             score = sum((min(weights[word], limit) if word in everyday else weights[word])
-                        * _emphasis(doc[word], lengths[index], average_length) for word in shared)
+                        * _emphasis(doc[word], lengths[index], average_length) for word in shared) / math.sqrt(whole)
             if index not in rank or score > rank[index][0]:
                 rank[index] = score, weights
     order = sorted(rank, key=lambda index: rank[index][0], reverse=True)

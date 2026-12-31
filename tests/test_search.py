@@ -175,6 +175,12 @@ class OrderTest(unittest.TestCase):
         self.assertIn("0207", match_prompt(prompt, self.folder)[0].words)  # from the part that says most, not the first that fits
         self.assertEqual(self.first("Then the gallery page."), "a0")
 
+    def test_the_line_that_says_what_the_task_is_beats_chance_words_in_a_long_part(self):
+        self.add("a0", "Move the shop to another host", "## Goal\nMove the shop.\n\n## Steps\nRegenerated the types, restarted the preview, "
+                 "compared bundle, duration and memory, and wrote the changelog.")
+        self.add("z9", "Harden the invitation form", "## Goal\nHarden the invitation form against spam.")
+        self.assertEqual(self.first("Harden the invitation form.\n" + self.LONG.format("")), "z9")
+
     def test_the_strength_still_comes_from_the_best_part(self):
         self.add("a0", "Rework the gallery page", "## Goal\nRework the gallery page.")
         short, long = (match_prompt(prompt, self.folder)[0].strength for prompt in ("the gallery page", self.LONG.format("Then the gallery page.")))

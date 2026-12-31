@@ -299,8 +299,9 @@ A long prompt is cut into parts of about 16 different words, and its best part c
 
 Those two decide which retros **may** fit. BM25 then decides the **order**, because only three are
 offered: a retro that is about the checkout page comes before ones that mention it once. The strength is a share
-of a part, but the order goes by how much a retro shares with one part. Otherwise a part of three words that fits
-fully would beat a long part that names the retro's own branch and files.
+of a part. The order weighs that share and the amount evenly (the BM25 sum of a part, divided by the square root of the
+part's weight). By share alone, a part of three words that fits fully beats a long part that names the retro's own
+branch and files. By amount alone, chance words in a long part beat the one line that says what the task is.
 
 ### 4.6 Claude Code hooks
 
@@ -492,13 +493,13 @@ received a Retrobrief note, quoted its first line and the right retro title.
 | `retrobrief/digest.py` | 250 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 177 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
-| `retrobrief/search.py` | 292 | Load retros, stem words, rank them with BM25, and match them to prompts |
+| `retrobrief/search.py` | 293 | Load retros, stem words, rank them with BM25, and match them to prompts |
 | `retrobrief/hook.py` | 170 | The `UserPromptSubmit` hook logic: which retros to offer, and the line that offers each |
 | `retrobrief/cli.py` | 462 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `setup`, `doctor`, `report` and `hook` commands |
 | `retrobrief/settings.py` | 304 | Finds the hook in Claude Code's settings, and turns it on or off |
 | `retrobrief/doctor.py` | 169 | Checks the settings, tries the hook, and says what to fix |
 | `retrobrief/report.py` | 115 | Counts which notes were offered and which Claude opened |
-| `tests/` | 2803 | 268 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 2809 | 269 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
 | `baseline/compare.py` | 119 | Shows how the offers of two versions differ on your past messages, without a model |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
@@ -847,7 +848,10 @@ partly, and two flaws came out:
 
 - **A short part beat a long one.** One useful note fell from the offers. The prompt named its branch and its migration, but
   other notes fitted a part of a few words fully. The flaw is older than these changes, which only moved the
-  cuts between the parts. The order now goes by how much is shared.
+  cuts between the parts. Ordering by the amount shared brought it back, but lost a more useful note: in a long plan, chance
+  words in one part beat the line that said what the plan was about. So the order now weighs both evenly. On 120 practice
+  libraries with 18 invented messages, that kept both kinds of notes every time, and no other balance did better. The right
+  note was among the first three for 95 to 98% of the messages. The rest used other words than the note.
 - **Many quoted lines were off topic.** In a practice library, 14 of the 17 quotes that shared one word with the prompt were off
   topic, and 9 of the 13 that shared more were on it. So a quote now needs two words in common.
 
