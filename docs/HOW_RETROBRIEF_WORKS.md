@@ -852,6 +852,10 @@ partly, and two flaws came out:
   words in one part beat the line that said what the plan was about. So the order now weighs both evenly. On 120 practice
   libraries with 18 invented messages, that kept both kinds of notes every time, and no other balance did better. The right
   note was among the first three for 95 to 98% of the messages. The rest used other words than the note.
+  On the real messages of that week, the right note was among the first three for 7 of 8. The eighth is a pasted plan of 40
+  parts on many topics, where the right note is judged on four chance words. Two ideas for such plans were tried on 80 practice
+  libraries: adding up a note's matches over all parts was no better and mostly worse, and more weight for the opening lines gained
+  at most 1 message in 100, or lost other notes. So neither was built.
 - **Many quoted lines were off topic.** In a practice library, 14 of the 17 quotes that shared one word with the prompt were off
   topic, and 9 of the 13 that shared more were on it. So a quote now needs two words in common.
 
