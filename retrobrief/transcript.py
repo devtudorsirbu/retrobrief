@@ -25,6 +25,15 @@ INJECTED_TAGS = (
 INJECTED_BLOCK = re.compile(rf"\s*<({'|'.join(INJECTED_TAGS)})(?![\w-])[^>]*>.*?</\1>", re.DOTALL)
 # How Claude Code marks text that the person pasted into a message.
 PASTE = re.compile(r"<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>", re.DOTALL)
+# The start of a message that nobody typed: Claude Code sends reports of helper agents, messages from other
+# sessions and summaries of a long conversation the same way as the person's own messages.
+AUTOMATIC = re.compile(
+    r"(?:<[\w-]+/>\s*(?:The summarized conversation [^\n]*\n\s*)?)*(?:"
+    r"(?:Another Claude session|A peer session) sent a message\b|Activity was observed in the bound conversation\b"
+    r"|<(?:agent|teammate|cross-session)-message\b"
+    r"|\[[^\]\n]* - NOT USER INPUT\]|\[SCHEDULED TASK - |\[Subagent hand-back\]"
+    r"|This session is being continued from a previous conversation\b)"
+)
 LINE_MARK = re.compile(r"^(?:[#>⏺]+|[-*])\s+")  # a heading, a quote, a list item, or the dot before Claude's own text
 PICTURE = "[picture]"  # stands for a message that is only a picture
 # Where a session keeps its titles, the best first: the one from the person, then the one Claude Code made up.
@@ -92,6 +101,11 @@ def persons_text(text: str) -> str:
     while match := INJECTED_BLOCK.match(text, start):
         start = match.end()
     return text[start:].strip()
+
+
+def is_automatic(text: str) -> bool:
+    """Whether Claude Code wrote this message itself. Expects the text that persons_text() returns."""
+    return bool(AUTOMATIC.match(text))
 
 
 def _events_from_user(record: dict) -> list[Event]:

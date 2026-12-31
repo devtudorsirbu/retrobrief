@@ -11,7 +11,7 @@ import math
 import re
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from retrobrief.retro import Retro, read_retro
@@ -31,8 +31,15 @@ STOP_WORDS = frozenset(
     # Other forms of filler verbs. Listed here because the check runs before stemming:
     # after it, real words like "theme" and "notes" would look like "them" and "not".
     "uses", "used", "wants", "wanted", "needs", "needed", "gets", "getting", "got", "makes", "making", "made",
-    "likes", "liked", "tells", "told",
-}
+    "likes", "liked", "tells", "told", "gave", "given", "went", "gone", "goes", "came", "took", "taken", "said", "kept",
+} | frozenset(  # what is left of "doesn't" and "we've", then words that only join or shade others
+    """ain aren couldn didn doesn don hadn hasn haven isn mustn shouldn wasn weren won wouldn ll re ve cant didnt doesnt
+    dont isnt wont almost along although always among anybody anyone anyway anywhere around basically besides
+    certainly definitely despite either else etc everybody everyone everywhere except gonna gotta hardly hello hence
+    however least might must nearly neither nobody none obviously often otherwise ought per perhaps probably rather
+    shall simply somebody somehow someone sometimes somewhere sorry though thus toward towards unless upon usually
+    via wanna whatever whenever whereas wherever whether whichever whose within without""".split()
+)
 # Words people type about any task. They still help to rank retros, but a match needs at least one
 # other word: "please fix it" used to bring in any retro that contained "fix".
 EVERYDAY_WORDS = frozenset(
@@ -48,7 +55,7 @@ EVERYDAY_WORDS = frozenset(
     part pass past people perfect person pick piece place plan point possible problem project prompt proper pull push
     put question quick quite read ready real really reason recent remove rename repo replace reply report request
     rest result review rewrite right run safe save say screen script second see seem send separate session set setup
-    ship short show side similar simple since single size small something soon sort sound space split start state
+    ship short show side similar simple since single size small something soon sort sound split start state
     status stay step stick still stop stuff sure swap switch take talk task test thing think three time tiny today
     together tomorrow top total touch track true try turn two type understand undo update user version view wait way
     week well whole wire wonder word work worry write wrong yeah yep yesterday yet""".split()
@@ -70,6 +77,7 @@ FILE_ENDING = re.compile(
     re.IGNORECASE,
 )
 SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+|\n+")
+LIST_MARK = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+")
 MIN_WORD_LENGTH = 2  # single letters, like the "s" in "let's", carry no topic
 NOUNS_IN_ING = frozenset({"building", "listing", "meeting", "setting"})  # not a form of "build", "list"…
 MIN_STEM_LENGTH = 3  # never cut a word shorter than this, so "bus" and "red" stay whole
@@ -87,6 +95,7 @@ class Result:
 class Match:
     retro: Retro
     strength: float  # how much of the prompt's best part the retro covers, 0 to 1, rare words counting more
+    words: dict[str, float] = field(default_factory=dict)  # the words of that part, and how much each counts
 
 
 def _undouble(word: str) -> str:
@@ -247,8 +256,31 @@ def match_prompt(prompt: str, folder: Path) -> list[Match]:
                 continue
             covered = sum(weights[word] * (1.0 if word in heading else BODY_CREDIT) for word in shared)
             if index not in best or covered / whole > best[index].strength:
-                best[index] = Match(retro, covered / whole)
+                best[index] = Match(retro, covered / whole, weights)
                 rank[index] = sum(
                     (min(weights[word], limit) if word in everyday else weights[word])
                     * _emphasis(doc[word], lengths[index], average_length) for word in shared) / whole
     return [best[index] for index in sorted(best, key=lambda index: rank[index], reverse=True)]
+
+
+def best_line(match: Match, shown: str, limit: int) -> str:
+    """The line of the retro that fits the prompt best, or "" if none says more about it than the text already shown.
+
+    A line needs a word of the prompt that isn't shown yet and isn't an everyday word. In a line over the limit,
+    the first sentences go if the rest fits as well, so that the part that fits isn't cut off.
+    """
+    def fit(text: str) -> float:
+        return sum(match.words.get(word, 0.0) for word in set(_words(text)))
+
+    known = EVERYDAY_STEMS | set(_words(shown))
+    best, best_fit = "", 0.0
+    for raw in match.retro.body.splitlines():
+        line = LIST_MARK.sub("", raw).strip()
+        if line and not line.startswith("#") and (set(_words(line)) & match.words.keys()) - known and fit(line) > best_fit:
+            best, best_fit = line, fit(line)
+    while len(best) > limit:
+        rest = SENTENCE_END.split(best, maxsplit=1)[1:]
+        if not rest or fit(rest[0]) < best_fit:
+            break
+        best = rest[0]
+    return best

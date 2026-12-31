@@ -5,7 +5,7 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-from retrobrief.hook import CHILD_ENV, FOLLOW_UP_MAX_WORDS, MAX_GOAL_CHARS, MAX_OFFERS, is_short_follow_up, run_hook
+from retrobrief.hook import CHILD_ENV, FOLLOW_UP_MAX_WORDS, MAX_GOAL_CHARS, MAX_LINE_CHARS, MAX_OFFERS, is_short_follow_up, run_hook
 from retrobrief.retro import Retro, write_retro
 
 BODY = """## Goal
@@ -89,14 +89,14 @@ class HookTest(unittest.TestCase):
         write_retro(Retro("a1", "Restyle a side menu", "~/p", "", ("ui",), body), self.folder)
         context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
         offer = context.splitlines()[1]
-        goal = offer.split(": ", 1)[1].split(" Tags: ")[0]
+        goal = offer.split(": ", 1)[1].split(" From the note: ")[0]
         self.assertLessEqual(len(goal), MAX_GOAL_CHARS + 1)
         self.assertRegex(goal, r"(and|the|drawer)…$")
 
     def test_a_retro_without_a_goal_is_offered_by_its_title(self):
         write_retro(Retro("a1", "Restyle a side menu", "~/p", "", (), "Old settings style, reused."), self.folder)
         context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
-        self.assertIn('- "Restyle a side menu" File: ', context)
+        self.assertIn('- "Restyle a side menu" From the note: "Old settings style, reused." File: ', context)
 
     def test_tells_claude_to_trust_the_project_over_an_old_note(self):
         context = json.loads(run_hook(_payload(MENU_PROMPT), self.folder, {}))["hookSpecificOutput"]["additionalContext"]
@@ -227,6 +227,32 @@ class OfferOncePerSessionTest(unittest.TestCase):
     def hook(self, prompt: str, session_id: str | None = "sess-1") -> str:
         return run_hook(_session_payload(prompt, session_id), self.folder, {}, self.state)
 
+    WEAK, STRONG = "check the menu after the merge, then the invoices", "the side menu still uses the old settings style"
+
+    def test_offers_a_retro_again_only_when_a_later_message_fits_it_much_better(self):
+        self.assertIn("Restyle a side menu", _context(self.hook(self.WEAK)))
+        self.assertEqual(self.hook(self.WEAK), "")
+        self.assertIn("Restyle a side menu", _context(self.hook(self.STRONG)))
+        self.assertEqual(self.hook(self.STRONG), "")  # it now has to beat the second offer
+        self.assertEqual(self.hook(self.WEAK), "")
+
+    def test_a_better_but_still_loose_fit_is_not_offered_again(self):
+        self.state.mkdir()
+        (self.state / "sess-1").write_text("a1 0.200\n")  # the next message covers 0.38, almost twice as much
+        self.assertEqual(self.hook("the side menu hides the invoices, so go through all of them, and then please tell me in a few words "
+                                   "what you would do about each one of them"), "")
+
+    def test_a_retro_offered_by_an_older_version_is_not_offered_again(self):
+        self.state.mkdir()
+        (self.state / "sess-1").write_text("a1\n")
+        self.assertEqual(self.hook(self.STRONG), "")
+
+    def test_a_damaged_state_file_does_not_stop_the_offers(self):
+        self.state.mkdir()
+        (self.state / "sess-1").write_text("a1 lots\n\n")
+        with redirect_stderr(io.StringIO()):
+            self.assertIn("Restyle a side menu", _context(self.hook(self.STRONG)))
+
     def test_offers_a_retro_only_once_per_session(self):
         self.assertIn("Restyle a side menu", _context(self.hook(MENU_PROMPT)))
         self.assertEqual(self.hook(MENU_PROMPT), "")
@@ -292,6 +318,29 @@ class AddedTextTest(unittest.TestCase):
     def test_a_message_that_is_only_added_text_is_not_searched(self):
         self.assertEqual(self.offers(self.ADDED, "sess"), "")
         self.assertFalse((self.state / "sess").exists())  # the next message is still the session's first
+
+    def test_a_message_that_nobody_typed_is_not_searched(self):
+        for number, start in enumerate((
+            "Another Claude session sent a message:\n<cross-session-message from=\"shop\">\n",
+            "<agent-message from=\"helper\">\n",
+            "<teammate-message teammate_id=\"helper\" color=\"blue\">\n",
+            "[SYSTEM NOTIFICATION - NOT USER INPUT]\n",
+            "[SCHEDULED TASK - AUTOMATED FIRING OF A CONFIGURED PROMPT]\n",
+            "[Subagent hand-back] The text below is the final report of a subagent.\n",
+            "This session is being continued from a previous conversation that ran out of context.\n",
+            "<artifact-content-authored-by-others/>\nThe summarized conversation included text by others.\n"
+            "This session is being continued from a previous conversation that ran out of context.\n",
+            "<system-reminder>A note.</system-reminder>\n<agent-message from=\"helper\">\n",
+        )):
+            with self.subTest(start=start):
+                self.assertEqual(self.offers(start + MENU_PROMPT, f"sess{number}"), "")
+                self.assertFalse((self.state / f"sess{number}").exists())  # the next message is still the session's first
+
+    def test_words_about_other_sessions_are_still_the_persons_own(self):
+        for number, start in enumerate(("another Claude session sent a message about this: ", "[Settings] ", "continue the previous conversation: ",
+                                        "<pasted_content id=\"1\">This session is being continued from a previous conversation.</pasted_content>\n")):
+            with self.subTest(start=start):
+                self.assertIn("Restyle a side menu", self.offers(start + MENU_PROMPT, f"sess{number}"))
 
     def test_a_command_after_added_text_is_not_searched(self):
         self.assertEqual(self.offers(self.ADDED + "/review the side menu settings", "sess"), "")
@@ -442,6 +491,56 @@ class OnlyOneRetroTest(unittest.TestCase):
                  "Error: REDIS_URL is not defined, set it before you run `npm run import`\n"
                  + "\n".join(f"    at step{n} (node_modules/lib{n}/dist/bundle{n}.js:{n}:13)" for n in range(30)))
         self.assertTrue(self.offered(error))
+
+
+class QuotedLineTest(unittest.TestCase):
+    """The title and goal can miss what the prompt is about, so an offer quotes the line that fits best."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        write_retro(Retro("prices1", "Add nightly supplier price imports", "~/p", "2026-10-13", ("imports", "redis"),
+                          IMPORT_BODY), self.folder)
+        write_unrelated_retros(self.folder)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def offer(self, prompt: str) -> str:
+        return next(line for line in _context(run_hook(_payload(prompt), self.folder, {})).splitlines() if "nightly supplier" in line)
+
+    def test_quotes_the_line_that_fits_the_prompt(self):
+        self.assertIn(' From the note: "A comma as decimal sign made prices a hundred times too high. Check the number format of each '
+                      'supplier." Tags: imports, redis. File: ', self.offer("supplier prices with a decimal comma come out too high"))
+        self.assertIn('From the note: "The progress bar stayed at zero.', self.offer("the import's progress bar shows zero"))
+
+    def test_quotes_nothing_when_the_offer_already_says_it(self):
+        self.assertNotIn("From the note", self.offer("add a nightly import of supplier prices"))
+
+    def test_an_everyday_word_is_no_reason_to_quote_a_line(self):
+        self.assertNotIn("From the note", self.offer("start the nightly import of supplier prices"))
+
+    def test_a_line_that_fits_better_wins_over_an_earlier_one(self):
+        body = "## Goal\nImport prices.\n\n## Dead ends\n- The comma was fine.\n- A decimal comma broke the parser.\n- A comma again."
+        write_retro(Retro("prices1", "Add nightly supplier price imports", "~/p", "", (), body), self.folder)
+        self.assertIn('From the note: "A decimal comma broke the parser."', self.offer("supplier prices with a decimal comma break the parser"))
+
+    def test_a_long_line_that_fits_from_the_start_is_cut_at_the_end(self):
+        body = "## Goal\nImport prices.\n\n## Dead ends\n- The decimal comma broke it. " + "The rest went well. " * 12 + "The parser too."
+        write_retro(Retro("prices1", "Add nightly supplier price imports", "~/p", "", (), body), self.folder)
+        self.assertIn('From the note: "The decimal comma broke it. The rest', self.offer("supplier prices with a decimal comma break the parser"))
+
+    def test_a_long_line_keeps_the_part_that_fits(self):
+        body = "## Goal\nImport prices.\n\n## Dead ends\n- " + "The first try went nowhere at all. " * 12 + "The decimal comma broke the parser."
+        write_retro(Retro("prices1", "Add nightly supplier price imports", "~/p", "", (), body), self.folder)
+        quote = self.offer("supplier prices with a decimal comma").split('From the note: "')[1].split('" File: ')[0]
+        self.assertTrue(quote.endswith(" The decimal comma broke the parser."), quote)
+        self.assertLessEqual(len(quote), MAX_LINE_CHARS)
+        body = "## Goal\nImport prices.\n\n## Dead ends\n- The decimal comma broke " + "the parser and " * 40
+        write_retro(Retro("prices1", "Add nightly supplier price imports", "~/p", "", (), body), self.folder)
+        quote = self.offer("supplier prices with a decimal comma").split('From the note: "')[1].split('" File: ')[0]
+        self.assertTrue(quote.startswith("The decimal comma broke the parser") and quote.endswith("…"))
+        self.assertLessEqual(len(quote), MAX_LINE_CHARS + 1)
 
 
 class ManyMatchesTest(unittest.TestCase):

@@ -46,7 +46,7 @@ from retrobrief.models import DEFAULT_MODELS, make_model  # noqa: E402
 from retrobrief.redact import redact  # noqa: E402
 from retrobrief.retro import make_retro, read_retro, write_retro  # noqa: E402
 from retrobrief.search import SENTENCE_END, match_prompt  # noqa: E402
-from retrobrief.transcript import _block_text, _content, _events_from_user, load_session, persons_text  # noqa: E402
+from retrobrief.transcript import _block_text, _content, _events_from_user, is_automatic, load_session, persons_text  # noqa: E402
 
 MAX_READ_TO_RATE, MAX_SKIPPED_TO_RATE = 15, 8
 PROMPTS_TO_ASK_ABOUT, PROMPTS_PER_CALL = 60, 20
@@ -123,7 +123,7 @@ def typed_prompts(path: Path) -> list[tuple[str, str, str]]:
                 continue
             stamp, received = record.get("timestamp"), _block_text(_content(record))
             text = persons_text(received)
-            if (isinstance(stamp, str) and not text.startswith(("<", "/", "[Request interrupted"))
+            if (isinstance(stamp, str) and not text.startswith(("<", "/", "[Request interrupted")) and not is_automatic(text)
                     and len(text.split()) >= MIN_PROMPT_WORDS):
                 prompts.append((stamp, text, received))
     return prompts

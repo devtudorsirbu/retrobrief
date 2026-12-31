@@ -89,7 +89,7 @@ def _title_to_try(notes: list[Retro], library: Path) -> Retro | None:
     """A note that must be offered to someone who types its title."""
     with redirect_stderr(io.StringIO()):  # notes that can't be read are reported already
         for note in notes[:MAX_TITLES_TRIED]:
-            if note.session_id in {offer.session_id for offer in find_offers(note.title, library, set())}:
+            if note.session_id in {offer.retro.session_id for offer in find_offers(note.title, library, {})}:
                 return note
     return None
 

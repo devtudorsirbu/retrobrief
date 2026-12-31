@@ -14,8 +14,8 @@ from pathlib import Path
 
 from retrobrief.transcript import Session, read_records
 
-# One line of the hook's offer: - "Title" (2026-12-01): goal. Tags: a, b. File: /folder/<id>.md
-OFFER = re.compile(r'^- "(?P<title>.+?)"(?= \(\d{4}-|: | Tags: | File: ).* File: .*?(?P<id>[A-Za-z0-9_-]+)\.md$', re.MULTILINE)
+# One line of the hook's offer: - "Title" (2026-12-01): goal. From the note: "…" Tags: a, b. File: /folder/<id>.md
+OFFER = re.compile(r'^- "(?P<title>.+?)"(?= \(\d{4}-|: | From the note: | Tags: | File: ).* File: .*?(?P<id>[A-Za-z0-9_-]+)\.md$', re.MULTILINE)
 OFFER_START = "Retrobrief: "
 CHANGES_FILES = ("Write", "Edit", "MultiEdit", "NotebookEdit")  # these name a file without reading it out to Claude
 MAX_TITLE_CHARS = 70

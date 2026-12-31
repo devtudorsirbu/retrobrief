@@ -7,8 +7,9 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from retrobrief.hook import _briefing
+from retrobrief.report import _offers
 from retrobrief.retro import Retro, write_retro
-from retrobrief.search import load_retros
+from retrobrief.search import Match, load_retros
 from tests.test_cli import CliCase
 
 
@@ -31,7 +32,7 @@ class ReportTest(CliCase):
             if kind == "ask":
                 records.append({"type": "user", "message": {"role": "user", "content": value}, **stamp})
             elif kind == "offer":
-                offers = _briefing([note for note in load_retros(self.retros) if note.session_id in value], self.retros)  # what the hook says
+                offers = _briefing([Match(note, 1.0) for note in load_retros(self.retros) if note.session_id in value], self.retros)  # what the hook says
                 context = {"type": "hook_additional_context", "hookEvent": "UserPromptSubmit", "content": [offers]}
                 records.append({"type": "attachment", "attachment": context, **stamp})
             else:
@@ -131,6 +132,13 @@ class ReportTest(CliCase):
         for note, title in titles.items():
             with self.subTest(note=note):
                 self.assertRegex(out, rf"(?m)^ +0 of 1  {note} +{re.escape(title)}$")
+
+    def test_a_quoted_line_is_not_part_of_the_title(self):
+        note = Retro("plain", "Fix it", "~/shop", "", (), 'The "decimal" comma broke the parser.')
+        write_retro(note, self.retros)
+        offer = _briefing([Match(note, 1.0, {"decimal": 1.0})], self.retros)
+        self.assertIn('From the note: "The "decimal" comma', offer)
+        self.assertEqual(_offers({"attachment": {"type": "hook_additional_context", "content": [offer]}}), {"plain": "Fix it"})
 
     def test_a_note_that_was_deleted_keeps_its_title(self):
         self.add("one", ("ask", "Go."), ("offer", ["note1"]))

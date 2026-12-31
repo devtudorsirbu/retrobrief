@@ -119,6 +119,10 @@ ran yourself, such as `<bash-input>` and `<command-name>`, stay. Text you pasted
 a long session, it writes a summary into a `user` record marked `isCompactSummary`.
 Retrobrief keeps it, labelled `SUMMARY`, so the model doesn't read it as your words.
 
+Some messages come in your place but nobody typed them: a helper agent's report, a message from another session,
+a scheduled task. The hook gets no field that says so, only the text. `is_automatic()` in `transcript.py`
+knows them by how they start (the pattern is `AUTOMATIC`), and the hook doesn't search for them.
+
 One session can have files in two project folders, for example after work in a worktree. They can hold
 the same steps, different ones, or some of both. Retrobrief reads them as one session and counts each
 step once, by its id, or by its time and content.
@@ -437,6 +441,7 @@ have a retro called "Restyle a side menu to match newer settings pages".
    checks three things before it searches:
    - Is `RETROBRIEF_CHILD` set? If yes, this is Retrobrief's own model call, so it stops. Without
      this **loop guard**, Retrobrief's `claude -p` would trigger the hook too.
+   - Did Claude Code write the message itself, such as a helper agent's report? Skipped (section 4.1).
    - Does the prompt start with `/`? Slash commands are skipped.
    - Does it have fewer than 3 words? Too little to search on, so it's skipped.
 3. `match_prompt()` compares the prompt with each retro (section 4.5). The side-menu retro
@@ -447,11 +452,13 @@ have a retro called "Restyle a side menu to match newer settings pages".
    (`TypeError: …`, `fatal: …`, `npm ERR!`), but a sentence like "fix the failing test" does not.
    The hook knows a prompt is not the first from the
    session's state file (step 5). With no state file, or one it can't read, the prompt counts as
-   the first. For each one it writes **one line**: the title, the session's date, its goal, its tags
+   the first. For each one it writes **one line**: the title, the session's date, its goal, the line of the
+   retro that fits the prompt best (`best_line()`, only if it says more than the title, goal and tags), its tags
    and the full path of the file. A first paragraph tells Claude to read a file only if that session
    worked on the same problem or part of the project. It also says that notes can be out of
    date, so if one disagrees with the project's own docs or code, Claude should trust those.
-5. It leaves out any retro this session was already offered. It keeps those ids in
+5. It leaves out any retro this session was already offered, unless this prompt fits it much better: a strength
+   of at least 0.5, and 1.5 times the one before. It keeps the ids and their strength in
    a small file per session in `~/.retrobrief/briefed`, named after the `session_id`
    (only if the id is plain letters, digits, `-` and `_`, so it can't point outside that
    folder). Without this, ten prompts about the same bug would bring in the same line
@@ -477,19 +484,20 @@ received a Retrobrief note, quoted its first line and the right retro title.
 
 | File | Lines | Job |
 |---|---|---|
-| `retrobrief/transcript.py` | 243 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
+| `retrobrief/transcript.py` | 257 | Parse a `.jsonl` session into `Event`s; robust to broken lines |
 | `retrobrief/redact.py` | 106 | Regex-based removal of secrets and emails |
 | `retrobrief/digest.py` | 250 | Label, shorten and budget the events into one text log |
 | `retrobrief/retro.py` | 177 | Prompt template, reply parsing, save/load Markdown with front matter |
 | `retrobrief/models.py` | 80 | Call the model: `claude -p` (default) or the GLM HTTP API |
-| `retrobrief/search.py` | 254 | Load retros, stem words, rank them with BM25, and match them to prompts |
-| `retrobrief/hook.py` | 156 | The `UserPromptSubmit` hook logic: one-line offers, each once per session |
+| `retrobrief/search.py` | 286 | Load retros, stem words, rank them with BM25, and match them to prompts |
+| `retrobrief/hook.py` | 170 | The `UserPromptSubmit` hook logic: which retros to offer, and the line that offers each |
 | `retrobrief/cli.py` | 462 | The `list`, `retro` (one session or `--new`), `brief`, `search`, `show`, `setup`, `doctor`, `report` and `hook` commands |
 | `retrobrief/settings.py` | 304 | Finds the hook in Claude Code's settings, and turns it on or off |
 | `retrobrief/doctor.py` | 169 | Checks the settings, tries the hook, and says what to fix |
 | `retrobrief/report.py` | 115 | Counts which notes were offered and which Claude opened |
-| `tests/` | 2658 | 249 tests, one file per module; run `python3 -m unittest` |
+| `tests/` | 2774 | 264 tests, one file per module; run `python3 -m unittest` |
 | `baseline/run.py` | 425 | Replays your own prompts through the hook and asks if the notes help |
+| `baseline/compare.py` | 119 | Shows how the offers of two versions differ on your past messages, without a model |
 | `.claude/settings.json` | 16 | Turns the hook on for this folder, and credits Claude in commits |
 | `pyproject.toml` | 30 | Makes it installable, with a `retrobrief` command |
 | `.github/workflows/tests.yml` | 30 | Runs the tests on Python 3.10 to 3.14 on every push |
@@ -511,7 +519,8 @@ changed after creation, so no function can quietly alter data another one relies
 | Model writes, code searches | Writing needs judgment; searching needs speed | Search matches words, not meaning |
 | Hook offers one line per retro; Claude reads the file | Claude can tell which note fits, words can't | One extra step for Claude, and a permission to set up |
 | Hook never blocks | A helper should never get in your way | A broken hook fails quietly (only stderr shows it) |
-| Offer each retro once per session | An offer costs tokens once, not on every prompt | After compaction, an earlier offer isn't repeated |
+| Offer a retro again only if a later prompt fits it much better | An offer costs tokens once, not on every prompt, and a passing mention can't use up a retro's only offer | After compaction, an earlier offer may be gone |
+| Quote the line that fits best | The title and goal can miss what the prompt is about | Up to 200 characters more per offer |
 | A short follow-up needs a stronger match | Most needless offers came on follow-ups to a task Claude already had | A new task typed as a short follow-up needs more in common |
 | Project-only hook | Safe trial before going global | Other projects don't benefit yet |
 
@@ -811,6 +820,27 @@ On the real repo, 86 of 1,569 prompts came with such a block. The replay in `bas
 missed it, because it gave the hook the cleaned text. It now gives the hook what Claude Code sent.
 The lesson: a test must feed the code the same input it gets in real use.
 
+### A week of real use: the notes didn't reach the right moment
+
+After the first week on a daily repo, Claude had opened 4 notes, and none told it anything useful that the
+project's own docs, memory files or code didn't already say. Two other notes would have helped, but one was offered too
+early and the other not at all. The causes, and what changed:
+
+- **Nobody typed it.** 40 of 107 offers came from automatic messages, most of them reports of helper agents. Claude
+  opened none of those 40, and each used up that note's only offer in the session. The hook now skips these messages.
+- **Once was too few.** A note that is offered for a loose match can now be offered again when a later prompt
+  is really about it.
+- **The offer didn't say why.** A note can hold the answer in one line that neither its title nor its goal
+  mentions. The offer now quotes the line that fits best.
+- **"space" was an everyday word.** So a note about clearing space was never found by someone who ran out of it. Counting
+  every everyday word that a title holds was tried too, but on 17 pieces of small talk ("fix the review page") it made 11 to 15
+  offers instead of 5. Taking only "space" off the list was better than any rule.
+- **Filler words counted as topics.** About a hundred were missing from the list, such as "without", "everyone" and what is left of
+  "doesn't". They brought in unrelated notes and made the right ones look weaker.
+
+`baseline/compare.py` shows the difference between two versions on your own messages. What only more use can tell:
+whether notes help in a project whose docs aren't as thorough.
+
 ### Other limits
 
 - **Offers still depend on words.** "failed" finds "failing", but "sidebar" won't find "side
@@ -862,7 +892,7 @@ Do these in order. Each one should take 5 to 15 minutes.
 |---|---|
 | **Retro** | A short Markdown write-up of one session: goal, outcome, steps, dead ends, tips |
 | **Briefing** | The one-line offers of retros that may fit, given to Claude before it starts |
-| **Offer** | One line on a past session: title, date, goal, tags and the retro's file |
+| **Offer** | One line on a past session: title, date, goal, the note's line that fits best, tags and the retro's file |
 | **Session / transcript** | One Claude Code conversation, saved as a `.jsonl` file |
 | **Event** | One kept item from a transcript: a prompt, reply, tool call, result or compaction summary |
 | **Digest** | The redacted, shortened text log that goes to the model |

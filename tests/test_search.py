@@ -98,6 +98,15 @@ class MatchPromptTest(unittest.TestCase):
         self.assertEqual(self.matched("fix it"), [])
         self.assertEqual(self.matched("fix the login"), ["a1", "c3"])
 
+    def test_words_that_only_join_others_are_not_something_in_common(self):
+        write_retro(_retro("k1", "Add reminders", (), "It didn't stop, everyone always got two, without a way out."), self.folder)
+        self.assertEqual(self.matched("why doesn't everyone always see it without a login?"), ["a1", "c3"])
+        self.assertEqual(self.matched("it didn't work without that, whatever I try"), [])
+
+    def test_space_is_a_topic(self):
+        write_retro(_retro("k1", "Clear space on the build server", (), "Remove old images."), self.folder)
+        self.assertEqual(self.matched("it ran out of space again, what is safe to remove?"), ["k1"])
+
     def test_file_endings_are_not_something_in_common(self):
         write_retro(_retro("k1", "Add reminders", (), "The port is listed in SETUP.md."), self.folder)
         self.assertEqual(self.matched("Read docs/INSTALL.md, STYLE.md and CHANGES.md first"), [])

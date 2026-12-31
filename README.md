@@ -131,12 +131,12 @@ A retro has these sections:
 ```
 
 `brief` prints what Claude would receive for a task: one line for each retro that may fit, with
-its date and the file to read. Claude opens the file if it fits:
+its date, the line that fits best and the file to read. Claude opens the file if it fits:
 
 ```text
 $ retrobrief brief "the login test fails with 401 after I merged main"
 Retrobrief: notes from past sessions that may fit this task. Each file holds one session's dead ends and tips. (…)
-- "Fix a login test broken by a merge" (2026-12-01): Fix the login test that started failing after merging main. Tags: testing, auth, merge. File: /Users/you/.retrobrief/retros/3f2a9c1e-77b0-4c1d-9e52-0d6a1b8f4e21.md
+- "Fix a login test broken by a merge" (2026-12-01): Fix the login test that started failing after merging main. From the note: "The 401 came from an old session cookie in the test data, not from the merge." Tags: testing, auth, merge. File: /Users/you/.retrobrief/retros/3f2a9c1e-77b0-4c1d-9e52-0d6a1b8f4e21.md
 
 $ retrobrief brief "write a haiku about autumn"
 No retro matches this task.
@@ -174,7 +174,8 @@ No retro matches this task.
 
 `retrobrief hook` is a Claude Code `UserPromptSubmit` hook. Each time you send a prompt, it
 searches your retros locally (about 0.1 s, no model call) and offers Claude up to 3 that may
-fit, one line each. Claude reads the file of any that fits before it starts. If nothing matches,
+fit, one line each: the title, the goal, and the line of the note that fits your message best, if it says
+more. Claude reads the file of any that fits before it starts. If nothing matches,
 the hook adds nothing.
 
 **Why offers, not whole notes?** Two tasks in one project share most of their words, so word
@@ -182,10 +183,10 @@ matching often picks a note about something else. Claude knows what your task is
 chooses better, and a note that doesn't fit costs one line instead of a page.
 [The study guide](docs/HOW_RETROBRIEF_WORKS.md#offers-instead-of-notes) has the measurements.
 
-**Each retro is offered at most once per session,** and Claude is told that the list holds for
-later tasks too. The hook keeps a small file per session in `~/.retrobrief/briefed` and deletes
-files older than 30 days. After Claude Code compacts a long conversation, an earlier offer is
-not repeated.
+**A retro is normally offered once per session,** and Claude is told that the list holds for
+later tasks too. It is offered again only if a later message fits it much better: at least 50%, and 1.5
+times as well as before. So a note that came up in passing is there again when you get to its topic. The hook
+keeps a small file per session in `~/.retrobrief/briefed` and deletes files older than 30 days.
 
 - A retro is offered if it shares at least one topic word with your prompt and covers at least 20%
   of it, or of the best part of a long prompt. A long task is matched in parts of about 16 words,
@@ -202,7 +203,9 @@ not repeated.
 - Filler words such as "the" and "please" are ignored, and so are single letters, stack-trace
   lines and the words "claude" and "code", which nearly every retro of a Claude Code session
   contains.
-- Text that Claude Code adds in front of your message, such as its browser instructions, is ignored.
+- Only what you type is searched. Text that Claude Code adds in front of your message, such as its browser
+  instructions, is ignored, and so are messages nobody typed: reports of helper agents, messages from other
+  sessions, scheduled tasks and the summary of a long conversation.
 - Prompts under 3 words and slash commands are skipped.
 - Notes can be out of date, so Claude is told to trust the project's own docs and code over a
   note that disagrees with them.
@@ -363,6 +366,10 @@ asks Claude which of the offered notes it would read, then asks you whether thos
 helped. Run it from inside that repo, from a clone of this one:
 `python3 /path/to/retrobrief/baseline/run.py`. It asks before making any model calls and keeps
 its results in `~/.retrobrief/baseline/`, so you can compare versions.
+
+`baseline/compare.py` shows what a change to the hook does. It replays the messages of your last days through
+an older version and this one, and lists the offers that are new and those that are gone. It calls no model:
+`python3 baseline/compare.py --against <commit> --project my-app --days 8`.
 
 ## Background
 
